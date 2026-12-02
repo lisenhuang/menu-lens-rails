@@ -23,7 +23,7 @@ class AdminController < ApiController
   def settings
     credit = BillingBalance.snapshot
     current=Settings.current
-    render json:{settings:current,imageModels:Settings::IMAGES,readingModels:Settings::READERS,outputUsdPerMillion:30,
+    render json:{settings:current,imageModels:Settings::IMAGES,imageConcurrencyOptions:Settings::IMAGE_CONCURRENCY.to_a,readingModels:Settings::READERS,outputUsdPerMillion:30,
       readingModel:current["readingModel"],readingEfforts:Settings::READERS.dig(current["readingModel"],"efforts"),
       estimatedBalanceUsd: credit&.fetch("remaining"), minimumBalanceUsd: BillingBalance::MINIMUM_USD,
       balanceFeedStatus: credit&.fetch("feed_status") || (CreditBalanceFeed.configured? ? "waiting" : "manual"),

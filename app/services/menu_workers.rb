@@ -75,8 +75,9 @@ module MenuWorkers
         end
       end
       menus=Menu.where(state:%w[queued running]).order(:created,:id).to_a
+      return if menus.empty?
       saved={}
-      free=slots("MENU_IMAGE_CONCURRENCY",4,8)-@active.values.sum(&:size)
+      free=Settings.current.fetch("imageConcurrency")-@active.values.sum(&:size)
       free.times do
         if (last=menus.index { |m| m.id==@last })
           menus=menus.rotate(last+1)

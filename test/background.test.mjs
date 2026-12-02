@@ -209,7 +209,7 @@ test('private uploads and approved illustrations finish with no client connected
   const settingsPath='/api/admin/settings';
   const login=body=>request('/api/admin/login','',body);
   assert.equal((await request('/api/admin/history')).status,401);
-  const newSettings={model:'gpt-image-2.5-sunburst',quality:'xhigh',readingModel:'gpt-5-mini',reasoning:'low'};
+  const newSettings={model:'gpt-image-2.5-sunburst',quality:'xhigh',readingModel:'gpt-5-mini',reasoning:'low',imageConcurrency:8};
   assert.equal((await request(settingsPath)).status,401);
   assert.equal((await request(settingsPath,'',newSettings)).status,401);
   assert.equal((await login({pin,token:''})).status,403);
@@ -231,9 +231,10 @@ test('private uploads and approved illustrations finish with no client connected
   assert.equal(addressRequests,0);
   assert.equal((await request('/api/admin/balance',admin,{organization:'Example',usd:'12.34'})).status,404);
   assert.equal((await (await request('/api/config')).json()).balance,undefined);
-  assert.deepEqual(defaults.settings,{model:'gpt-image-2.6-sunburst',quality:'high',readingModel:'gpt-6.1-terra',reasoning:'medium'});
+  assert.deepEqual(defaults.settings,{model:'gpt-image-2.6-sunburst',quality:'high',readingModel:'gpt-6.1-terra',reasoning:'medium',imageConcurrency:4});
+  assert.deepEqual(defaults.imageConcurrencyOptions,[1,2,3,4,5,6,7,8]);
   assert.equal(defaults.imageModels[defaults.settings.model].high*defaults.outputUsdPerMillion/1e6,0.05268);
-  const {readingModel:defaultReadingModel,...olderSettings}=defaults.settings;
+  const {readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency,...olderSettings}=defaults.settings;
   olderSettings.reasoning='low';
   const previousDatabase=new DatabaseSync(join(dir,'menu.sqlite'));
   previousDatabase.prepare('INSERT INTO generation_settings VALUES (1,?)').run(JSON.stringify(olderSettings));
@@ -241,10 +242,13 @@ test('private uploads and approved illustrations finish with no client connected
   previousDatabase.prepare('INSERT INTO billing_snapshot VALUES (1,?,?,?)').run(recorded.cents,recorded.organization,recorded.checked);
   previousDatabase.close();
   assert.deepEqual((await (await request(settingsPath,admin)).json()).balance,recorded);
-  assert.deepEqual((await (await request(settingsPath,admin)).json()).settings,{...olderSettings,readingModel:defaultReadingModel});
+  assert.deepEqual((await (await request(settingsPath,admin)).json()).settings,{...olderSettings,readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency});
   assert.equal((await request(settingsPath,admin,{...newSettings,model:'gpt-image-2'})).status,400);
   assert.equal((await request(settingsPath,admin,{...newSettings,readingModel:'invalid'})).status,400);
   assert.equal((await request(settingsPath,admin,{...newSettings,readingModel:'gpt-6.2-astra',reasoning:'none'})).status,400);
+  for (const imageConcurrency of [0,9,1.5,null,'4']) {
+    assert.equal((await request(settingsPath,admin,{...newSettings,imageConcurrency})).status,400);
+  }
   assert.equal((await request(settingsPath,admin,newSettings)).status,200);
   const legacySave=await request(settingsPath,admin,{model:newSettings.model,quality:newSettings.quality,reasoning:newSettings.reasoning});
   assert.deepEqual((await legacySave.json()).settings,newSettings);
@@ -621,9 +625,18 @@ test('private uploads and approved illustrations finish with no client connected
     assert.equal((await status(small)).state,'queued');
     assert.deepEqual((await status(large)).activePositions,[0,1,2,3]);
 
-    // Dishes 0 and 3 stay in flight. Two freed slots serve both menus.
+    // Lowering the limit leaves four calls in flight and prevents replacements.
+    const setLimit=count=>request(settingsPath,historyCookie,{...defaults.settings,imageConcurrency:count});
+    assert.equal((await setLimit(2)).status,200);
+    assert.deepEqual((await status(large)).activePositions,[0,1,2,3]);
     gates[1].resolve(200);
     gates[2].resolve(200);
+    await until(async()=>(await status(large)).activePositions.length===2);
+    assert.deepEqual((await status(large)).activePositions,[0,3]);
+    assert.equal((await status(small)).state,'queued');
+
+    // Raising the limit immediately admits a dish from each menu.
+    assert.equal((await setLimit(4)).status,200);
     await until(()=>gates[4].calls===1 && smallGate.calls===1);
     assert.deepEqual((await status(large)).readyPositions,[1,2]);
     assert.deepEqual((await status(large)).activePositions,[0,3,4]);
