@@ -59,7 +59,11 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         <label class="field">Image model<select class="control" name="model">${options(Object.keys(imageModels))}</select></label>
         <label class="field">Image quality<select class="control" name="quality"></select></label>
         <label class="field">Images to generate at once<select class="control" name="imageConcurrency" aria-describedby="image-concurrency-hint">${options(data.imageConcurrencyOptions)}</select></label>
-        <small class="field-hint" id="image-concurrency-hint">Shared across all menus. Images already in progress will finish if you lower the limit.</small>
+        <small class="field-hint" id="image-concurrency-hint">
+          <strong>Start with 4 images at once across all menus.</strong> If dishes are queuing, try increasing the limit by one.
+          Lower it if OpenAI reports rate-limit errors. Images already in progress will finish.
+          <a class="text-link" href="https://developers.openai.com/api/docs/guides/rate-limits" target="_blank" rel="noopener noreferrer">OpenAI rate-limit guide</a>
+        </small>
         <div class="admin-estimate"><span>Estimated image output</span>
           <strong><output id="estimate" aria-live="polite"></output> <small>USD / image</small></strong>
           <p>1024 × 1024. Prompt tokens and menu reading are billed separately. <a class="text-link" href="${guide}" target="_blank" rel="noopener noreferrer">OpenAI pricing calculator</a></p>
