@@ -240,9 +240,13 @@ test('private uploads and approved illustrations finish with no client connected
   previousDatabase.prepare('INSERT INTO generation_settings VALUES (1,?)').run(JSON.stringify(olderSettings));
   const recorded={cents:12345,organization:'Example billing account',checked:'2026-11-21T01:00:00.000Z'};
   previousDatabase.prepare('INSERT INTO billing_snapshot VALUES (1,?,?,?)').run(recorded.cents,recorded.organization,recorded.checked);
-  previousDatabase.close();
   assert.deepEqual((await (await request(settingsPath,admin)).json()).balance,recorded);
   assert.deepEqual((await (await request(settingsPath,admin)).json()).settings,{...olderSettings,readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency});
+  const oldClientSave=await request(settingsPath,admin,olderSettings);
+  assert.equal(oldClientSave.status,200);
+  const stored=JSON.parse(previousDatabase.prepare('SELECT value FROM generation_settings WHERE id=1').get().value);
+  previousDatabase.close();
+  assert.deepEqual(stored,{...olderSettings,readingModel:defaultReadingModel});
   assert.equal((await request(settingsPath,admin,{...newSettings,model:'gpt-image-2'})).status,400);
   assert.equal((await request(settingsPath,admin,{...newSettings,readingModel:'invalid'})).status,400);
   assert.equal((await request(settingsPath,admin,{...newSettings,readingModel:'gpt-6.2-astra',reasoning:'none'})).status,400);
@@ -643,8 +647,13 @@ test('private uploads and approved illustrations finish with no client connected
     gates[4].resolve(503);
     await until(async()=>!(await status(large)).activePositions.includes(4));
     assert.equal((await status(large)).state,'running');
+    // A completed menu can publish its originals even while another menu occupies all slots.
+    assert.equal((await setLimit(1)).status,200);
     smallGate.resolve(200);
     await until(async()=>(await status(small)).state==='complete');
+    assert.deepEqual((await status(large)).activePositions,[0,3]);
+    assert.equal((await (await request('/api/menus/'+small.id)).json()).originals.length,2);
+    assert.equal((await setLimit(4)).status,200);
     gates[0].resolve(200);
     gates[3].resolve(200);
     await until(async()=>(await status(large)).state==='error');

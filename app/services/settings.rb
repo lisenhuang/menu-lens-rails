@@ -17,17 +17,19 @@ module Settings
   end
   def save(body)
     value = body.slice("model","quality","reasoning","readingModel","imageConcurrency")
-    reader = value.fetch("readingModel") { current["readingModel"] }
     raise Problem.new(400,"Choose a supported image model and rendering quality.") unless IMAGES.dig(value["model"],value["quality"])
-    raise Problem.new(400,"Choose a supported reading model and thinking level.") unless READERS.dig(reader,"efforts")&.include?(value["reasoning"])
     if value.key?("imageConcurrency")
       count = value["imageConcurrency"]
       raise Problem.new(400,"Choose a whole number of images from #{IMAGE_CONCURRENCY.min} to #{IMAGE_CONCURRENCY.max}.") unless count.is_a?(Integer) && IMAGE_CONCURRENCY.cover?(count)
     end
-    Store.sql(<<~SQL, value.to_json)
-      INSERT INTO generation_settings (id,value) VALUES (1,?)
-      ON CONFLICT(id) DO UPDATE SET value=json_patch(generation_settings.value, excluded.value)
-    SQL
-    current
+    Store.transaction do
+      value["readingModel"] = current.fetch("readingModel") unless value.key?("readingModel")
+      raise Problem.new(400,"Choose a supported reading model and thinking level.") unless READERS.dig(value["readingModel"],"efforts")&.include?(value["reasoning"])
+      Store.sql(<<~SQL, value.to_json)
+        INSERT INTO generation_settings (id,value) VALUES (1,?)
+        ON CONFLICT(id) DO UPDATE SET value=json_patch(generation_settings.value, excluded.value)
+      SQL
+      current
+    end
   end
 end

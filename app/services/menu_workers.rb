@@ -94,6 +94,7 @@ module MenuWorkers
             break
           elsif current.empty?
             finish(m.id,"complete")
+            ProgressEvents.publish(m.id)
             finished << m.id
           end
         end
@@ -114,7 +115,6 @@ module MenuWorkers
     Menu.where(id:id).update_all(fields)
     @active.delete(id)
     @failures.delete(id)
-    ProgressEvents.publish(id)
   end
   def illustrate(id,i)
     failure=nil
@@ -131,7 +131,14 @@ module MenuWorkers
           @active.fetch(id).delete(i)
           # A genuine generation error still counts when another dish was paused.
           @failures[id] = failure if failure && @failures[id] != "error"
-          finish(id,@failures[id]) if @failures.key?(id) && @active[id].empty?
+          if @active[id].empty?
+            state = @failures[id]
+            unless state
+              menu = Menu.find(id)
+              state = "complete" if menu.positions.size == menu.content.fetch("dishes").size
+            end
+            finish(id,state) if state
+          end
           ProgressEvents.publish(id)
           @signal.broadcast
         end
