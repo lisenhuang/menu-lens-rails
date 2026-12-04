@@ -37,6 +37,8 @@ test('private uploads and approved illustrations finish with no client connected
   let failReading=false;
   let readingBillingError=false;
   let addressReply=null;
+  let rejectLogInputs=false;
+  let nextLogWrite;
   let addressRequests=0;
   const sourceUrl='https://restaurant.example/locations';
   let googleResults=[], placesRequest;
@@ -55,12 +57,25 @@ test('private uploads and approved illustrations finish with no client connected
     }
     if (req.url.startsWith('/__storage/')) {
       assert.equal(req.headers.authorization,'Bearer test-storage');
-      if (req.method==='PUT') objects.set(req.url,bytes);
+      if (rejectLogInputs && req.method==='PUT' && req.url.endsWith('/request.json.gz')) {
+        res.statusCode=403;
+        return res.end();
+      }
+      if (req.method==='PUT') {
+        objects.set(req.url,bytes);
+        if (nextLogWrite && req.url.endsWith('/response.json.gz')) {
+          const gate=nextLogWrite;
+          nextLogWrite=null;
+          gate.start.resolve(req.url);
+          await gate.finish.promise;
+        }
+      }
       if (req.method==='DELETE') objects.delete(req.url);
       if (['GET','HEAD'].includes(req.method) && !objects.has(req.url)) res.statusCode=404;
       return res.end(req.method==='GET' ? objects.get(req.url) : undefined);
     }
     const body=bytes.toString();
+    if (req.url.startsWith('/v1/')) res.setHeader('x-request-id','req_fixture');
     let response;
     if (req.url==='/turnstile/v0/siteverify') {
       const token=new URLSearchParams(body).get('response');
@@ -77,6 +92,10 @@ test('private uploads and approved illustrations finish with no client connected
       assert.deepEqual(extra,{});
       assert.equal(check.store,false);
       addressRequests++;
+      if (addressReply==='bad-body') {
+        res.statusCode=502;
+        return res.end('Malformed provider reply for sk-fixture_12345678');
+      }
       if (addressReply?.error) {
         res.statusCode=addressReply.httpStatus;
         return res.end(JSON.stringify({status:'failed',error:addressReply.error}));
@@ -336,6 +355,33 @@ test('private uploads and approved illustrations finish with no client connected
   assert.equal(calls[0].ip,'192.0.2.45');
   assert.equal(calls.at(-1).ip,'2001:db8::7');
   assert.equal((await request('/api/admin/history/'+first.id)).status,401);
+  await t.test('AI inputs, outputs and failures can be downloaded only by an admin',async()=>{
+    const file=(call,part,owner=first.id)=>'/api/admin/history/'+owner+'/calls/'+call.seq+'/'+part;
+    const payload=async(call,part)=>{
+      const reply=await request(file(call,part),historyCookie);
+      assert.equal(reply.status,200);
+      assert.match(reply.headers.get('cache-control'),/no-store/);
+      assert.match(reply.headers.get('content-disposition'),/attachment/);
+      return reply.json();
+    };
+    assert.deepEqual(JSON.parse((await payload(calls[0],'request')).input),{name:'Test kitchen',address:'Example Street'});
+    assert.deepEqual(await payload(calls[2],'request'),readingRequest);
+    assert.equal(readingRequest.input[0].content[1].image_url,photo);
+    const readOutput=await payload(calls[2],'response');
+    assert.deepEqual(JSON.parse(readOutput.output[0].content[0].text),menu);
+    assert.deepEqual(await payload(calls.at(-1),'request'),imageRequest);
+    assert.equal((await payload(calls.at(-1),'response')).data[0].b64_json,webpFixture);
+    assert.equal(calls[4].http_status,503);
+    assert.equal(calls[4].provider_id,'req_fixture');
+    assert.deepEqual(await payload(calls[4],'response'),{error:{}});
+    assert.match(calls[4].failure,/AI service/);
+    assert.ok(calls[1].request_bytes>0);
+    assert.equal(calls[1].response_bytes,0);
+    assert.equal((await request(file(calls[1],'response'),historyCookie)).status,404);
+    assert.equal((await request(file(calls[0],'request'),first.cookie)).status,401);
+    assert.equal((await request(file(calls[0],'request',second.id),historyCookie)).status,404);
+    assert.equal((await request('/data/ai-logs/'+calls[0].seq+'/request.json.gz')).status,404);
+  });
   assert.ok(!JSON.stringify(result).includes('Whangārei'));
   assert.ok(!JSON.stringify(result).includes('192.0.2.45') && !JSON.stringify(result).includes('2001:db8::7'));
   assert.equal(result.dishes[0].price,'$9');
@@ -346,12 +392,13 @@ test('private uploads and approved illustrations finish with no client connected
   assert.equal((await (await request('/api/menus')).json()).length,1);
   const imagesBefore=imageCalls;
   visionResult={...menu,dishes:menu.dishes.map(d=>({...d,hasDishPhoto:true}))};
-  const maxObjects=objects.size;
+  const originalsCount=()=>[...objects.keys()].filter(key=>key.startsWith('/__storage/originals/')).length;
+  const originalsBefore=originalsCount();
   const illustrated='/api/jobs/'+second.id;
   assert.equal((await request(illustrated+'/upload',second.cookie,{pages:[photo]})).status,202);
   await until(async()=> (await (await request(illustrated,second.cookie)).json()).state==='already_illustrated');
   assert.equal((await request(illustrated+'/publish',second.cookie,{...menu,reviewed:true})).status,403);
-  await until(()=>objects.size===maxObjects);
+  await until(()=>originalsCount()===originalsBefore);
   assert.equal(imageCalls,imagesBefore);
   visionResult={...menu,dishes:[{...menu.dishes[0],name:'Bread',hasDishPhoto:false},...visionResult.dishes]};
   holdRead=true;
@@ -867,6 +914,77 @@ test('private uploads and approved illustrations finish with no client connected
     const before=addressRequests;
     assert.equal((await creditCheck('192.0.2.219')).status,503);
     assert.equal(addressRequests,before);
+  });
+  await t.test('AI logs evict the oldest whole call by size and survive capture failures',async t=>{
+    const db=new DatabaseSync(join(dir,'menu.sqlite'));
+    t.after(()=>{db.close();addressReply=null;rejectLogInputs=false;});
+    await stop();
+    await start();
+    db.prepare('UPDATE billing_snapshot SET cents=5000,checked=?').run(new Date().toISOString());
+    const size=()=>db.prepare('SELECT SUM(request_bytes+response_bytes) AS bytes FROM ai_call_logs').get().bytes;
+    const budget=100_000_000;
+    const [old,next]=db.prepare('SELECT call_seq FROM ai_call_logs ORDER BY call_seq LIMIT 2').all();
+    const storageKey=(seq,part)=>'/__storage/data/ai-logs/'+seq+'/'+part+'.json.gz';
+    const hasFile=(call,part)=>objects.has(storageKey(call.call_seq,part));
+    assert.ok(hasFile(old,'request') && hasFile(old,'response') && hasFile(next,'request'));
+    db.prepare('UPDATE ai_call_logs SET request_bytes=request_bytes+? WHERE call_seq=?').run(budget-size(),old.call_seq);
+    assert.equal(size(),budget);
+    // Age alone has no effect. A new call makes the archive cross the byte limit.
+    db.prepare("UPDATE generation_calls SET started='2000-01-01T00:00:00.000Z' WHERE seq=?").run(next.call_seq);
+    const before=addressRequests;
+    addressReply='bad-body';
+    const added=await creditCheck('192.0.2.242');
+    assert.equal(added.status,200);
+    const {id}=await added.json();
+    const call=(await (await request('/api/admin/history/'+id,historyCookie)).json()).calls[0];
+    assert.equal(call.http_status,502);
+    assert.match(call.failure,/JSON::ParserError/);
+    const diagnostic=await request('/api/admin/history/'+id+'/calls/'+call.seq+'/response',historyCookie);
+    assert.equal(await diagnostic.text(),'Malformed provider reply for [REDACTED]');
+    assert.ok(size()<=budget);
+    assert.ok(db.prepare('SELECT state FROM generation_calls WHERE seq=?').get(old.call_seq));
+    await until(()=>!hasFile(old,'request') && !hasFile(old,'response'));
+    assert.ok(hasFile(next,'request'));
+    assert.ok(objects.has(storageKey(call.seq,'response')));
+    assert.equal((await request(result.originals[0])).status,200);
+    assert.equal((await request(result.dishes[0].image)).status,200);
+    addressReply=null;
+    rejectLogInputs=true;
+    const partial=await creditCheck('192.0.2.243');
+    assert.equal(partial.status,200);
+    const partialId=(await partial.json()).id;
+    const partialCall=(await (await request('/api/admin/history/'+partialId,historyCookie)).json()).calls[0];
+    assert.equal(partialCall.state,'complete');
+    assert.equal(partialCall.request_bytes,0);
+    assert.match(partialCall.capture_issue,/could not be archived/);
+    assert.ok(partialCall.response_bytes>0);
+    assert.equal(addressRequests,before+2);
+    rejectLogInputs=false;
+    const gate={start:Promise.withResolvers(),finish:Promise.withResolvers()};
+    nextLogWrite=gate;
+    const slow=creditCheck('192.0.2.244');
+    try {
+      const pendingKey=await gate.start.promise;
+      const seq=Number(pendingKey.split('/').at(-2));
+      db.prepare('UPDATE ai_call_logs SET request_bytes=? WHERE call_seq=?').run(budget,seq);
+      const newer=await creditCheck('192.0.2.245');
+      assert.equal(newer.status,200);
+      assert.ok(size()<=budget);
+      assert.equal(db.prepare('SELECT call_seq FROM ai_call_logs WHERE call_seq=?').get(seq),undefined);
+      gate.finish.resolve();
+      assert.equal((await slow).status,200);
+      await until(()=>!objects.has(pendingKey));
+      assert.ok(!objects.has(storageKey(seq,'request')));
+    } finally {gate.finish.resolve();}
+
+    // Simulate a crash after an R2 PUT, before the SQLite write was committed.
+    await stop();
+    const interruptedKey='data/ai-logs/9000000/request.json.gz';
+    db.prepare('INSERT INTO ai_log_writes(key) VALUES(?)').run(interruptedKey);
+    objects.set('/__storage/'+interruptedKey,Buffer.from('interrupted'));
+    await start();
+    await until(()=>!objects.has('/__storage/'+interruptedKey));
+    assert.equal(db.prepare('SELECT count(*) AS n FROM ai_log_writes').get().n,0);
   });
   assert.equal((await request('/fonts/dm-sans-OFL.txt')).status,200);
   assert.equal((await request('/api/verify','',{name:'Consent test',consent:true,locationConfirmed:true})).status,403);

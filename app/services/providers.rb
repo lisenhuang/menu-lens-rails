@@ -20,9 +20,12 @@ module Providers
   rescue IOError, SystemCallError, Timeout::Error, JSON::ParserError
     raise Problem.new(503,"Human verification is temporarily unavailable.")
   end
-  def openai(path,params,timeout,received)
-    reply=HttpClient.call("https://api.openai.com/v1/"+path,method: :post,body:params.to_json,
+  def openai(path,params,timeout,received,log)
+    body = params.to_json
+    log.request(path, body)
+    reply=HttpClient.call("https://api.openai.com/v1/"+path,method: :post,body:body,
       headers:{"Authorization"=>"Bearer "+ENV.fetch("OPENAI_API_KEY"),"Content-Type"=>"application/json"},timeout:timeout)
+    log.response(reply)
     data=JSON.parse(reply.body)
     if !reply.is_a?(Net::HTTPSuccess) || data["status"] == "failed"
       error = data["error"]
@@ -60,11 +63,11 @@ module Providers
   rescue URI::Error, ArgumentError
     nil
   end
-  def address(restaurant,received)
+  def address(restaurant,received,log)
     schema=fields(status:{type:"string",enum:%w[match mismatch ambiguous unverified]},options:{type:"array",items:fields(label:STRING,address:STRING,sourceUrl:STRING)})
     data=openai("responses",{model:"gpt-6.1-terra",reasoning:{effort:"medium"},store:false,tools:[{type:"web_search",external_web_access:true}],
       tool_choice:"required",include:["web_search_call.action.sources"],max_tool_calls:ADDRESS_SEARCH_LIMIT,max_output_tokens:ADDRESS_OUTPUT_TOKENS,
-      instructions:PROMPTS.fetch("address"),input:restaurant.slice("name","address").to_json,text:structured("restaurant_address",schema)},55,received)
+      instructions:PROMPTS.fetch("address"),input:restaurant.slice("name","address").to_json,text:structured("restaurant_address",schema)},55,received,log)
     searches=Array(data["output"]).select { |v| v["type"]=="web_search_call" }
     received.call(data["usage"]&.merge("search_calls"=>searches.count { |v| v.dig("action","type")=="search" }))
     verdict,item=output(data)
@@ -81,20 +84,20 @@ module Providers
     return {status:restaurant["address"].blank? ? "mismatch" : status,options:options} if %w[match mismatch].include?(status) && options.one?
     {status:"unverified",options:[]}
   end
-  def read(pages,model,effort,received)
+  def read(pages,model,effort,received,log)
     dish=fields(section:STRING,name:STRING,description:STRING,price:STRING,hasDishPhoto:{type:"boolean"})
     schema=fields(isMenu:{type:"boolean"},transcript:STRING,notes:STRING,warnings:{type:"array",items:STRING},dishes:{type:"array",items:dish})
     content=[{type:"input_text",text:"Transcribe the photographed pages into the menu schema. Make no inferences about missing text."}]
     content.concat(pages.map { |url| {type:"input_image",image_url:url,detail:"high"} })
     data=openai("responses",{model:model,store:false,instructions:PROMPTS.fetch("read"),input:[{role:"user",content:content}],
-      text:structured("menu_transcription",schema),max_output_tokens:READ_OUTPUT_TOKENS,reasoning:{effort:effort}},300,received)
+      text:structured("menu_transcription",schema),max_output_tokens:READ_OUTPUT_TOKENS,reasoning:{effort:effort}},300,received,log)
     received.call(data["usage"])
     output(data).first
   end
-  def illustrate(dish,settings,received)
+  def illustrate(dish,settings,received,log)
     prompt=PROMPTS.fetch("image").sub("{{dish_json}}") { dish.slice("name","description").to_json }
     data=openai("images/generations",{model:settings["model"],quality:settings["quality"],n:1,size:"1024x1024",
-      prompt:prompt,output_format:"webp",output_compression:85},600,received)
+      prompt:prompt,output_format:"webp",output_compression:85},600,received,log)
     encoded=data.dig("data",0,"b64_json")
     received.call(data["usage"],encoded.present?)
     bytes=Base64.decode64(encoded.to_s)

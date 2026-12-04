@@ -3,7 +3,7 @@ class ReadMenuJob < ActiveJob::Base
     draft=Draft.find(id)
     pages=draft.page_keys.map { |key| "data:image/jpeg;base64,"+Base64.strict_encode64(Objects.request(key)) }
     model,effort=Settings.current.values_at("readingModel","reasoning")
-    result=GenerationHistory.measure(id,"read","Menu transcription",model,effort,draft.read_ip) { |usage| Providers.read(pages,model,effort,usage) }
+    result=GenerationHistory.measure(id,"read","Menu transcription",model,effort,draft.read_ip) { |usage,log| Providers.read(pages,model,effort,usage,log) }
     raise Problem.new(422,"These photos could not be recognised as a restaurant menu.") unless result["isMenu"]
     if result["dishes"].present? && result["dishes"].all? { |d| d["hasDishPhoto"]==true }
       Store.transaction do

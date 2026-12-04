@@ -32,6 +32,8 @@ Rails.application.routes.draw do
     post "settings" => "admin#save"
     get "history" => "admin#history"
     get "history/:id" => "admin#calls", constraints: {id:/[0-9a-f]{20}/}
+    get "history/:id/calls/:seq/:part" => "admin#payload",
+      constraints: {id:/[0-9a-f]{20}/, seq:/\d{1,18}/, part:/request|response/}, format:false
   end
   get "data/nz-restaurants.json" => "assets#map", format:false
   get "*asset" => "assets#show", format:false

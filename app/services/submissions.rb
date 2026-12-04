@@ -24,7 +24,7 @@ module Submissions
     owner=Store.sha(token)
     id=Store.submission_id(owner)
     verdict=begin
-      GenerationHistory.measure(id,"address","Restaurant address check","gpt-6.1-terra","medium",ip,restaurant:name,request_city:city) { |usage| Providers.address(place,usage) }
+      GenerationHistory.measure(id,"address","Restaurant address check","gpt-6.1-terra","medium",ip,restaurant:name,request_city:city) { |usage,log| Providers.address(place,usage,log) }
     rescue BillingBalance::Paused
       raise
     rescue StandardError => e

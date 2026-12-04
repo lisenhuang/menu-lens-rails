@@ -84,6 +84,7 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         </section>
         <div class="history-heading"><h2 id="history-heading">Generation history</h2><button type="button" id="refresh-history" class="btn quiet small">Refresh</button></div>
         <p class="field-hint">Estimated USD at standard API rates. Open a menu to see each request, including retries.</p>
+        <p class="field-hint" id="log-storage"></p>
         <div id="history-list"></div><p id="history-message" role="status"></p>
         <button id="history-more" class="btn quiet small" type="button" hidden>Load older menus</button>
       </section></div>`);
@@ -139,7 +140,9 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
     showBalance(data);
     showHistory();
   }
-  function showBalance({balance:record,estimatedBalanceUsd,minimumBalanceUsd,providerBillingBlocked,balanceFeedStatus}) {
+  function showBalance({balance:record,estimatedBalanceUsd,minimumBalanceUsd,providerBillingBlocked,balanceFeedStatus,logArchive}) {
+    if (logArchive) document.querySelector('#log-storage').textContent=
+      `Private AI logs use ${(logArchive.bytes/1e6).toFixed(1)} of ${logArchive.maxBytes/1e6} MB. The oldest calls are removed first.`;
     const usd=new Intl.NumberFormat('en-NZ',{style:'currency',currency:'USD',roundingMode:'floor'});
     document.querySelector('#credit-value').textContent=record ? usd.format(record.cents/100) : 'Awaiting first check';
     const checked=record && new Date(record.checked).toLocaleString('en-NZ',{dateStyle:'medium',timeStyle:'short',timeZone:'Pacific/Auckland'});
@@ -181,10 +184,17 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         <div class="history-details"><p><strong>IP address</strong> ${escape(run.uploadIp || run.imageIp || 'Not recorded')} · <strong>City</strong> ${escape(run.ipCity || 'Not recorded')}</p>
         ${reference}<div class="history-calls"></div></div></details>`;
     }
-    function callRow(call) {
+    function callRow(call,runId) {
       const amount=call.usd===null ? 'Cost unknown' : currency(call.usd);
+      const downloads=['request','response'].filter(part=>call[part+'_bytes']>0).map(part=>
+        `<a class="text-link" download href="/api/admin/history/${encodeURIComponent(runId)}/calls/${Number(call.seq)}/${part}">Download ${part}</a>`);
+      const provider=[call.endpoint && '/v1/'+call.endpoint,call.http_status && 'HTTP '+call.http_status,call.provider_id].filter(Boolean).join(' · ');
       return `<li><div><strong>${escape(call.label)}</strong><small>${escape(when(call.started))} · ${escape(call.state)}</small>
-        <small>${escape(call.model)} · ${escape(call.level)}</small></div>
+        <small>${escape(call.model)} · ${escape(call.level)}</small>
+        ${provider ? '<small>'+escape(provider)+'</small>' : ''}
+        ${call.failure ? '<small>'+escape(call.failure)+'</small>' : ''}
+        ${call.capture_issue ? '<small>'+escape(call.capture_issue)+'</small>' : ''}
+        <small>${downloads.join(' · ') || 'No saved payloads'}</small></div>
         <span class="history-price"><strong>${amount}</strong><small>${escape(call.basis)}</small></span></li>`;
     }
     async function load(older,refreshBalance=false) {
@@ -204,7 +214,7 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
             target.textContent='Loading requests…';
             try {
               const {calls}=await api('/admin/history/'+run.id);
-              target.innerHTML=calls.length ? '<ul>'+calls.map(callRow).join('')+'</ul>' : '<p>No recorded API requests.</p>';
+              target.innerHTML=calls.length ? '<ul>'+calls.map(call=>callRow(call,run.id)).join('')+'</ul>' : '<p>No recorded API requests.</p>';
               details.dataset.loaded='yes';
             } catch(error) {
               if (error.status===401) return login();

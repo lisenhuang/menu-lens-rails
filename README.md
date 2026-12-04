@@ -34,7 +34,7 @@ flowchart TD
     A["Submit photos and restaurant details"] --> B["Transcribe all pages in one request"]
     B --> C{"Does every dish already have a photo?"}
     B -->|"Unreadable or unrelated"| R["Keep photos private for retry"]
-    C -->|Yes| S["Stop and discard the uploaded photos"]
+    C -->|Yes| S["Close the draft"]
     C -->|No| D["Generate dish illustrations concurrently"]
     D --> E["First photo opens the public menu"]
     E --> F["Stream each new photo into the menu"]
@@ -42,7 +42,7 @@ flowchart TD
 
 1. **Submit.** The diner selects one to six photos, chooses the restaurant and date, then selects **Generate & publish**. The browser converts the pages to JPEGs. After Cloudflare Turnstile verifies the submission, the server saves the photos in R2 and queues the job in SQLite. Once the upload finishes, the diner can close the tab.
 2. **Transcribe.** The server sends all pages of a menu together to OpenAI’s Responses API so the reader can match dishes and photos across pages. By default, two separate menus can be read at the same time. It requests structured JSON containing the menu text, notes, warnings and dishes in printed order. Each dish has a section, name, description, price and `hasDishPhoto` flag. If reading fails, the uploader can retry from the same browser within 24 hours, up to three reading attempts in total.
-3. **Check photo coverage.** If every dish has a matching photo, processing stops and the uploaded pages are discarded. If even one dish lacks a matching photo, every dish on the menu gets an AI illustration, including dishes that already have photos.
+3. **Check photo coverage.** If every dish has a matching photo, processing stops and the uploaded pages are removed from the draft. A private copy can remain in the size-limited AI log. If even one dish lacks a matching photo, every dish on the menu gets an AI illustration, including dishes that already have photos.
 4. **Illustrate.** Each image request uses the dish name and description. By default the server illustrates up to four dishes at once across all menus. As each 1024 × 1024 WebP is saved to R2, its slot becomes available to the next dish. Waiting menus take turns. If a dish fails, other images already in progress for that menu can finish, and a retry picks up only the missing images.
 5. **Publish.** The first saved illustration puts the menu in the public collection with dish names and printed prices. The server renders the current menu and streams each new photo into its dish card. Original menu pages become public after the last illustration finishes.
 
@@ -111,6 +111,7 @@ node --test
 | Protect the OpenAI balance | Configure the private balance feed below, or record credit manually. Paid requests pause below US$10 or when the balance is unknown. |
 | Connect storage | Deploy `storage/wrangler.jsonc` with its private R2 bucket. Set the same random secret as `STORAGE_SECRET` on the Worker and `R2_GATEWAY_SECRET` on the server. Set `R2_GATEWAY_URL` to the Worker route, including its trailing slash. |
 | Configure AI | In `/admin`, choose the menu-reading model and its thinking level, or change the dish image model and quality. Private history records each request and its estimated cost. The server reads `ADMIN_PIN_VERIFIER` from its private environment. |
+| Inspect an AI call | Open a menu in **Generation history** to download the request and response, including photos or provider errors. The private R2 archive retains the newest **100 MB** of compressed payloads across all menus. Cost history remains available after payloads are evicted. |
 | Runtime defaults | `OPENAI_IMAGE_MODEL=gpt-image-2.6-sunburst` at high quality, `OPENAI_VISION_MODEL=gpt-6.1-terra` with medium reasoning. |
 | Tune concurrency | In `/admin`, set **Images to generate at once** (1–8). The saved limit applies across all menus immediately and survives restarts. Active images finish if the limit is lowered. Before an admin saves a limit, the server uses `MENU_IMAGE_CONCURRENCY` (default 4). Set `MENU_READ_CONCURRENCY` (1–3, default 2) separately for menu reading. |
 | Record visitor cities | The admin history pairs the displayed IP with its approximate city from Cloudflare’s `CF-IPCity` request header. Enable **Add visitor location headers** in Cloudflare for the origin to receive it. |

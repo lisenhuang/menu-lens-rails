@@ -24,6 +24,7 @@ class AdminController < ApiController
     credit = BillingBalance.snapshot
     current=Settings.current
     render json:{settings:current,imageModels:Settings::IMAGES,imageConcurrencyOptions:Settings::IMAGE_CONCURRENCY.to_a,readingModels:Settings::READERS,outputUsdPerMillion:30,
+      logArchive:{bytes:Store.first("SELECT COALESCE(SUM(request_bytes+response_bytes),0) AS bytes FROM ai_call_logs").fetch("bytes"),maxBytes:AiCallLog::MAX_BYTES},
       readingModel:current["readingModel"],readingEfforts:Settings::READERS.dig(current["readingModel"],"efforts"),
       estimatedBalanceUsd: credit&.fetch("remaining"), minimumBalanceUsd: BillingBalance::MINIMUM_USD,
       balanceFeedStatus: credit&.fetch("feed_status") || (CreditBalanceFeed.configured? ? "waiting" : "manual"),
@@ -35,7 +36,23 @@ class AdminController < ApiController
     raise Problem.new(400,"Invalid history page.") unless before && before.between?(1,9007199254740991)
     render json:GenerationHistory.list(before)
   end
-  def calls = render(json:{calls:Store.sql("SELECT started,kind,label,model,level,ip,state,usd,basis FROM generation_calls WHERE run_id=? ORDER BY seq",params[:id])})
+  def calls
+    rows = Store.sql(<<~SQL, params[:id])
+      SELECT c.seq,c.started,c.kind,c.label,c.model,c.level,c.ip,c.state,c.usd,c.basis,
+             l.endpoint,l.request_bytes,l.response_bytes,l.http_status,l.provider_id,l.failure,l.capture_issue
+      FROM generation_calls c LEFT JOIN ai_call_logs l ON l.call_seq=c.seq
+      WHERE c.run_id=? ORDER BY c.seq
+    SQL
+    render json:{calls:rows}
+  end
+
+  def payload
+    bytes = AiCallLog.download(params[:id], params[:seq], params[:part])
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    send_data bytes, type:"application/octet-stream", disposition:"attachment",
+      filename:"menu-lens-#{params[:seq]}-#{params[:part]}.json"
+    response.headers["Cache-Control"] = "private, no-store"
+  end
   private
   def authenticate
     value=cookie_token("ml_admin")

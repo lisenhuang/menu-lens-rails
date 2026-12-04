@@ -18,6 +18,7 @@ module MenuWorkers
       Draft.where(state:"reading").update_all(state:"waiting")
       Menu.where(state:"running").update_all(state:"queued")
       Store.sql("UPDATE generation_calls SET state='interrupted' WHERE state='running'")
+      AiCallLog.recover!
     end
     @next_expiry=Time.now+3600
     @supervisor=Thread.new do

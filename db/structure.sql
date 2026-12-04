@@ -55,3 +55,12 @@ END;
 CREATE TABLE IF NOT EXISTS billing_feed_snapshots (
   source TEXT PRIMARY KEY, cents INTEGER NOT NULL, checked TEXT NOT NULL, fetched_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ai_call_logs (
+  call_seq INTEGER PRIMARY KEY REFERENCES generation_calls(seq),
+  endpoint TEXT NOT NULL,
+  request_bytes INTEGER NOT NULL DEFAULT 0,
+  response_bytes INTEGER NOT NULL DEFAULT 0,
+  http_status INTEGER, provider_id TEXT, failure TEXT, capture_issue TEXT
+);
+CREATE TABLE IF NOT EXISTS ai_log_writes (key TEXT PRIMARY KEY);

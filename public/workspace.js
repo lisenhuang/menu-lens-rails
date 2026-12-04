@@ -265,6 +265,7 @@ function locationStep() {
       <div id="distance"></div></fieldset>
       <p class="field-hint">We check the restaurant name and address against public sources before uploading your photos.</p>
       <p>By choosing <strong>Generate &amp; publish</strong>, you agree to make the restaurant details, dish prices and your original menu photos public. Your menu is public as soon as the first dish photo is ready. The original pages appear when all illustrations are ready. Only upload photos you have permission to share.</p>
+      <p>We also keep private AI logs, including uploaded photos and AI responses, to investigate problems. Older logs are removed when the archive reaches 100 MB. <a class="text-link" href="/privacy" target="_blank" rel="noopener">Privacy details</a></p>
       <div id="challenge" aria-label="Human verification"></div>
       <div id="address-review" hidden></div>
       ${progressFeedback('transfer-progress')}<p class="error" id="step-error" role="alert" hidden></p>

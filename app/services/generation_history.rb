@@ -60,14 +60,17 @@ module GenerationHistory
     end
     state="failed"
     usd, basis, reported_usage = nil, "unknown", nil
-    result=yield lambda { |usage,output=false,rejected:false|
+    log = AiCallLog.new(seq)
+    usage_callback = lambda { |usage,output=false,rejected:false|
       usd, basis = rejected ? [0, "request rejected"] : price(kind,model,level,usage,output)
       reported_usage = usage
     }
+    result = yield usage_callback, log
     state="complete"
     result
-  rescue BillingBalance::ProviderBlocked
-    blocked = true
+  rescue StandardError => error
+    blocked = error.is_a?(BillingBalance::ProviderBlocked)
+    log&.failure(error)
     raise
   ensure
     if seq
