@@ -58,6 +58,12 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         <h2>Dish illustrations</h2>
         <label class="field">Image model<select class="control" name="model">${options(Object.keys(imageModels))}</select></label>
         <label class="field">Image quality<select class="control" name="quality"></select></label>
+        <label class="field">Images to generate at once<select class="control" name="imageConcurrency" aria-describedby="image-concurrency-hint">${options(data.imageConcurrencyOptions)}</select></label>
+        <small class="field-hint" id="image-concurrency-hint">
+          <strong>Start with 4 images at once across all menus.</strong> If dishes are queuing, try increasing the limit by one.
+          Lower it if OpenAI reports rate-limit errors. Images already in progress will finish.
+          <a class="text-link" href="https://developers.openai.com/api/docs/guides/rate-limits" target="_blank" rel="noopener noreferrer">OpenAI rate-limit guide</a>
+        </small>
         <div class="admin-estimate"><span>Estimated image output</span>
           <strong><output id="estimate" aria-live="polite"></output> <small>USD / image</small></strong>
           <p>1024 × 1024. Prompt tokens and menu reading are billed separately. <a class="text-link" href="${guide}" target="_blank" rel="noopener noreferrer">OpenAI pricing calculator</a></p>
@@ -82,9 +88,10 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         <button id="history-more" class="btn quiet small" type="button" hidden>Load older menus</button>
       </section></div>`);
     const form=document.querySelector('#admin-settings');
-    const {model,quality,readingModel,reasoning}=form.elements;
+    const {model,quality,imageConcurrency,readingModel,reasoning}=form.elements;
     const save=form.querySelector('[type="submit"]'),message=form.querySelector('#admin-message');
     model.value=saved.model;
+    imageConcurrency.value=String(saved.imageConcurrency);
     readingModel.value=saved.readingModel;
     function reasoningOptions(preferred) {
       const {efforts:levels,input,output}=readingModels[readingModel.value];
@@ -103,7 +110,8 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
     function sync() {
       const cost=imageModels[model.value][quality.value]*data.outputUsdPerMillion/1e6;
       form.querySelector('#estimate').textContent='$'+cost.toFixed(5);
-      save.disabled=model.value===saved.model && quality.value===saved.quality && readingModel.value===saved.readingModel && reasoning.value===saved.reasoning;
+      save.disabled=model.value===saved.model && quality.value===saved.quality && Number(imageConcurrency.value)===saved.imageConcurrency &&
+        readingModel.value===saved.readingModel && reasoning.value===saved.reasoning;
     }
     form.addEventListener('change',event=>{
       if (event.target===model) qualityOptions(quality.value);
@@ -114,7 +122,8 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
       event.preventDefault();
       save.disabled=true;
       try {
-        const result=await api('/admin/settings',{model:model.value,quality:quality.value,readingModel:readingModel.value,reasoning:reasoning.value});
+        const result=await api('/admin/settings',{model:model.value,quality:quality.value,imageConcurrency:Number(imageConcurrency.value),
+          readingModel:readingModel.value,reasoning:reasoning.value});
         saved=result.settings;
         message.textContent='Settings saved.';
       } catch(error) {
