@@ -7,6 +7,7 @@ module Settings
   def current
     default = ENV["OPENAI_VISION_MODEL"].presence || "gpt-6.1-terra"
     base = {"model"=>ENV["OPENAI_IMAGE_MODEL"].presence || "gpt-image-2.6-sunburst", "quality"=>"high", "readingModel"=>default, "reasoning"=>"medium"}
+    base["maxDishes"] = 200
     concurrency = ENV["MENU_IMAGE_CONCURRENCY"].to_i
     base["imageConcurrency"] = IMAGE_CONCURRENCY.cover?(concurrency) ? concurrency : 4
     saved = Store.first("SELECT value FROM generation_settings WHERE id=1")
@@ -16,8 +17,12 @@ module Settings
     result
   end
   def save(body)
-    value = body.slice("model","quality","reasoning","readingModel","imageConcurrency")
+    value = body.slice("model","quality","reasoning","readingModel","imageConcurrency","maxDishes")
     raise Problem.new(400,"Choose a supported image model and rendering quality.") unless IMAGES.dig(value["model"],value["quality"])
+    if value.key?("maxDishes")
+      limit = value["maxDishes"]
+      raise Problem.new(400,"Enter a positive whole number for the dish limit.") unless limit.is_a?(Integer) && limit.positive?
+    end
     if value.key?("imageConcurrency")
       count = value["imageConcurrency"]
       raise Problem.new(400,"Choose a whole number of images from #{IMAGE_CONCURRENCY.min} to #{IMAGE_CONCURRENCY.max}.") unless count.is_a?(Integer) && IMAGE_CONCURRENCY.cover?(count)

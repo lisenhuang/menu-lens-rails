@@ -106,7 +106,9 @@ module Submissions
   def enqueue(draft,result,ip)
     info=draft.submission_session.info
     dishes=result["dishes"]
-    raise Problem.new(400,"A menu needs between 1 and 100 dishes.") unless dishes.is_a?(Array) && dishes.size.between?(1,100)
+    settings = Settings.current
+    limit = settings.fetch("maxDishes")
+    raise Problem.new(400,"A menu needs between 1 and #{limit} dishes.") unless dishes.is_a?(Array) && dishes.size.between?(1,limit)
     clean=dishes.each_with_index.map do |dish,i|
       raise Problem.new(400,"Review the dish list.") unless dish.is_a?(Hash)
       item={"id"=>"dish-#{i+1}"}
@@ -115,7 +117,7 @@ module Submissions
       item
     end
     payload=info.slice("restaurant","consentAt").merge("dishes"=>clean,"notes"=>Store.clean(result["notes"],9000,"Notes"),
-      "transcript"=>Store.clean(result["transcript"],65000,"Original information"),"imageSettings"=>Settings.current.slice("model","quality"),
+      "transcript"=>Store.clean(result["transcript"],65000,"Original information"),"imageSettings"=>settings.slice("model","quality"),
       "originals"=>info["shareOriginals"] ? draft.page_keys : [])
     Store.transaction do
       Menu.create!(id:draft.id,owner:draft.owner,restaurant_key:info.dig("restaurant","key"),date:info["date"],created:Store.stamp,payload:payload.to_json,state:"queued")

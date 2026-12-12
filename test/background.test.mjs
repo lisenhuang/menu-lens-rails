@@ -228,7 +228,7 @@ test('private uploads and approved illustrations finish with no client connected
   const settingsPath='/api/admin/settings';
   const login=body=>request('/api/admin/login','',body);
   assert.equal((await request('/api/admin/history')).status,401);
-  const newSettings={model:'gpt-image-2.5-sunburst',quality:'xhigh',readingModel:'gpt-5-mini',reasoning:'low',imageConcurrency:8};
+  const newSettings={model:'gpt-image-2.5-sunburst',quality:'xhigh',readingModel:'gpt-5-mini',reasoning:'low',imageConcurrency:8,maxDishes:250};
   assert.equal((await request(settingsPath)).status,401);
   assert.equal((await request(settingsPath,'',newSettings)).status,401);
   assert.equal((await login({pin,token:''})).status,403);
@@ -250,17 +250,17 @@ test('private uploads and approved illustrations finish with no client connected
   assert.equal(addressRequests,0);
   assert.equal((await request('/api/admin/balance',admin,{organization:'Example',usd:'12.34'})).status,404);
   assert.equal((await (await request('/api/config')).json()).balance,undefined);
-  assert.deepEqual(defaults.settings,{model:'gpt-image-2.6-sunburst',quality:'high',readingModel:'gpt-6.1-terra',reasoning:'medium',imageConcurrency:4});
+  assert.deepEqual(defaults.settings,{model:'gpt-image-2.6-sunburst',quality:'high',readingModel:'gpt-6.1-terra',reasoning:'medium',imageConcurrency:4,maxDishes:200});
   assert.deepEqual(defaults.imageConcurrencyOptions,[1,2,3,4,5,6,7,8]);
   assert.equal(defaults.imageModels[defaults.settings.model].high*defaults.outputUsdPerMillion/1e6,0.05268);
-  const {readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency,...olderSettings}=defaults.settings;
+  const {readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency,maxDishes:defaultLimit,...olderSettings}=defaults.settings;
   olderSettings.reasoning='low';
   const previousDatabase=new DatabaseSync(join(dir,'menu.sqlite'));
   previousDatabase.prepare('INSERT INTO generation_settings VALUES (1,?)').run(JSON.stringify(olderSettings));
   const recorded={cents:12345,organization:'Example billing account',checked:'2026-11-21T01:00:00.000Z'};
   previousDatabase.prepare('INSERT INTO billing_snapshot VALUES (1,?,?,?)').run(recorded.cents,recorded.organization,recorded.checked);
   assert.deepEqual((await (await request(settingsPath,admin)).json()).balance,recorded);
-  assert.deepEqual((await (await request(settingsPath,admin)).json()).settings,{...olderSettings,readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency});
+  assert.deepEqual((await (await request(settingsPath,admin)).json()).settings,{...olderSettings,readingModel:defaultReadingModel,imageConcurrency:defaultConcurrency,maxDishes:defaultLimit});
   const oldClientSave=await request(settingsPath,admin,olderSettings);
   assert.equal(oldClientSave.status,200);
   const stored=JSON.parse(previousDatabase.prepare('SELECT value FROM generation_settings WHERE id=1').get().value);
@@ -273,6 +273,10 @@ test('private uploads and approved illustrations finish with no client connected
     assert.equal((await request(settingsPath,admin,{...newSettings,imageConcurrency})).status,400);
   }
   assert.equal((await request(settingsPath,admin,newSettings)).status,200);
+  for (const maxDishes of [0,-1,1.5,null,'200']) {
+    assert.equal((await request(settingsPath,admin,{...newSettings,maxDishes})).status,400);
+  }
+  assert.equal((await (await request('/api/config')).json()).maxDishes,250);
   const legacySave=await request(settingsPath,admin,{model:newSettings.model,quality:newSettings.quality,reasoning:newSettings.reasoning});
   assert.deepEqual((await legacySave.json()).settings,newSettings);
   const restaurantPin={lat:-41.3,lng:174.7};

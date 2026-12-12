@@ -69,6 +69,7 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
           <p>1024 × 1024. Prompt tokens and menu reading are billed separately. <a class="text-link" href="${guide}" target="_blank" rel="noopener noreferrer">OpenAI pricing calculator</a></p>
         </div>
         <h2>Menu reading</h2>
+        <label class="field">Maximum dishes per menu<input class="control" name="maxDishes" type="number" min="1" step="1" required></label>
         <label class="field">Menu-reading model<select class="control" name="readingModel">${options(Object.keys(readingModels))}</select></label>
         <small class="field-hint" id="reading-rates"></small>
         <label class="field">Thinking level<select class="control" name="reasoning"></select></label>
@@ -89,8 +90,9 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
         <button id="history-more" class="btn quiet small" type="button" hidden>Load older menus</button>
       </section></div>`);
     const form=document.querySelector('#admin-settings');
-    const {model,quality,imageConcurrency,readingModel,reasoning}=form.elements;
+    const {model,quality,imageConcurrency,maxDishes,readingModel,reasoning}=form.elements;
     const save=form.querySelector('[type="submit"]'),message=form.querySelector('#admin-message');
+    maxDishes.value=String(saved.maxDishes);
     model.value=saved.model;
     imageConcurrency.value=String(saved.imageConcurrency);
     readingModel.value=saved.readingModel;
@@ -111,9 +113,10 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
     function sync() {
       const cost=imageModels[model.value][quality.value]*data.outputUsdPerMillion/1e6;
       form.querySelector('#estimate').textContent='$'+cost.toFixed(5);
-      save.disabled=model.value===saved.model && quality.value===saved.quality && Number(imageConcurrency.value)===saved.imageConcurrency &&
+      save.disabled=!maxDishes.validity.valid || Number(maxDishes.value)===saved.maxDishes && model.value===saved.model && quality.value===saved.quality && Number(imageConcurrency.value)===saved.imageConcurrency &&
         readingModel.value===saved.readingModel && reasoning.value===saved.reasoning;
     }
+    maxDishes.addEventListener('input',sync);
     form.addEventListener('change',event=>{
       if (event.target===model) qualityOptions(quality.value);
       if (event.target===readingModel) reasoningOptions(reasoning.value);
@@ -124,7 +127,7 @@ export async function openAdmin({api,page,loadTurnstile,escape}) {
       save.disabled=true;
       try {
         const result=await api('/admin/settings',{model:model.value,quality:quality.value,imageConcurrency:Number(imageConcurrency.value),
-          readingModel:readingModel.value,reasoning:reasoning.value});
+          maxDishes:Number(maxDishes.value),readingModel:readingModel.value,reasoning:reasoning.value});
         saved=result.settings;
         message.textContent='Settings saved.';
       } catch(error) {
