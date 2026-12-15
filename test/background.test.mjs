@@ -173,9 +173,9 @@ test('private uploads and approved illustrations finish with no client connected
     }
     assert.fail('Timed out waiting for the job');
   }
-  async function start(creditFeed='') {
+  async function start(creditFeed='',sitePrefix='') {
     child=spawn('bundle',['exec','puma','-C','config/puma.rb'],{stdio:['ignore','ignore','pipe'],
-      env:{...process.env,RAILS_ENV:"test",CREDIT_BALANCE_FEED_URL:creditFeed,CREDIT_BALANCE_MAX_AGE_SECONDS:'86400',MOCK_PROVIDER_ORIGIN:"http://127.0.0.1:"+providerPort,MENU_IMAGE_CONCURRENCY:'',MENU_READ_CONCURRENCY:'',R2_GATEWAY_URL:'http://localhost/__storage/',R2_GATEWAY_SECRET:'test-storage',OPENAI_IMAGE_MODEL:'',OPENAI_VISION_MODEL:'',HOST:'127.0.0.1',PORT:String(port),DATA_DIR:dir,PUBLIC_ORIGIN:origin,
+      env:{...process.env,RAILS_ENV:"test",R2_SITE_PREFIX:sitePrefix,CREDIT_BALANCE_FEED_URL:creditFeed,CREDIT_BALANCE_MAX_AGE_SECONDS:'86400',MOCK_PROVIDER_ORIGIN:"http://127.0.0.1:"+providerPort,MENU_IMAGE_CONCURRENCY:'',MENU_READ_CONCURRENCY:'',R2_GATEWAY_URL:'http://localhost/__storage/',R2_GATEWAY_SECRET:'test-storage',OPENAI_IMAGE_MODEL:'',OPENAI_VISION_MODEL:'',HOST:'127.0.0.1',PORT:String(port),DATA_DIR:dir,PUBLIC_ORIGIN:origin,
         OPENAI_API_KEY:'test',GOOGLE_PLACES_API_KEY:'test',TURNSTILE_SECRET:'test',TURNSTILE_SITE_KEY:'test',TURNSTILE_HOSTNAME:'localhost',TURNSTILE_TEST:'0',ADMIN_PIN_VERIFIER:verifier,TRUST_CLOUDFLARE:'1'},
     });
     child.stderr.on('data',bytes=>process.stderr.write(bytes));
@@ -217,21 +217,34 @@ test('private uploads and approved illustrations finish with no client connected
     return {id,cookie};
   }
   await start();
-  await t.test('restaurant name search lists distinct branches and accepts suburb names',async()=>{
-    const search=async query=>(await request('/api/places','',{query})).json();
-    const {places}=await search('mibo');
-    assert.deepEqual(places.map(p=>p.branch).sort(),['Milford','Mount Eden','Wynyard Quarter']);
-    assert.deepEqual((await search('MIBO Bakery Mt Eden')).places.map(p=>p.branch),['Mount Eden']);
-  });
   const predict=(placeId,name,address,types)=>({placePrediction:{
     placeId,types,structuredFormat:{mainText:{text:name},secondaryText:{text:address}}
   }});
   const autocomplete=(query,field,sessionToken)=>request('/api/places/autocomplete','',{query,field,sessionToken});
   const choose=(ticket,sessionToken)=>request('/api/places/details','',{ticket,sessionToken});
+  await t.test('Chinese names return Google matches for both cached forms and autocomplete',async()=>{
+    const query='蒸味轩';
+    const name='蒸味轩 Little ShunDe';
+    const address='Auckland, Newmarket, Khyber Pass Road';
+    suggestions=[predict('google-shunde',name,address,['restaurant','establishment'])];
+    const cached=await (await request('/api/places','',{query})).json();
+    assert.equal(placesRequest.input,query);
+    assert.equal(placesRequest.sessionToken,undefined);
+    assert.deepEqual(cached,{source:'google',places:[{id:'google-shunde',name,address}]});
+    const session=randomUUID();
+    const recent=await (await autocomplete(query,'name',session)).json();
+    assert.equal(recent.places[0].name,name);
+    assert.equal(recent.places[0].address,address);
+    assert.ok(recent.places[0].ticket);
+    assert.equal(placesRequest.sessionToken,session);
+    assert.equal(detailRequests.length,0);
+  });
   await t.test('Google name suggestions keep distinct branches and only fetch Details Essentials on selection',async()=>{
     const session=randomUUID();
     suggestions=[
       predict('google-eden','MIBO','Enfield Street, Mount Eden, Auckland',['cafe','establishment']),
+      predict('google-wynyard','MIBO','Beaumont Street, Auckland CBD, Auckland',['cafe','establishment']),
+      predict('google-milford','MIBO','Kitchener Road, Milford, Auckland',['bakery','establishment']),
       predict('town-mibo','Mibo','Indonesia',['political']),
       {queryPrediction:{text:{text:'MIBO'}}}
     ];
@@ -244,7 +257,9 @@ test('private uploads and approved illustrations finish with no client connected
     assert.equal(placesRequest.sessionToken,session);
     assert.ok(placesRequest.locationBias.rectangle);
     assert.equal(mixed.source,'google');
-    assert.deepEqual(mixed.places.map(p=>p.branch).sort(),['Milford','Mount Eden','Wynyard Quarter']);
+    assert.deepEqual(mixed.places.map(p=>p.address),[
+      'Enfield Street, Mount Eden, Auckland','Beaumont Street, Auckland CBD, Auckland','Kitchener Road, Milford, Auckland'
+    ]);
     const {ticket}=mixed.places[0];
     assert.ok(ticket);
     assert.equal((await choose(ticket,randomUUID())).status,400);
@@ -263,7 +278,7 @@ test('private uploads and approved illustrations finish with no client connected
     assert.equal(url.searchParams.has('key'),false);
     assert.equal(mask,'id,formattedAddress,location,attributions');
   });
-  await t.test('address lookup accepts street predictions and falls back safely for failed Google calls',async()=>{
+  await t.test('Google-only lookup distinguishes no matches from an outage and never inserts directory data',async()=>{
     const session=randomUUID();
     assert.equal((await autocomplete('street','address','not-a-token')).status,400);
     assert.equal((await autocomplete('x','address',session)).status,400);
@@ -278,10 +293,12 @@ test('private uploads and approved illustrations finish with no client connected
     assert.equal((await (await choose(ticket,session)).json()).address,details.formattedAddress);
     suggestions=null;
     assert.deepEqual(await (await autocomplete('12 Jell','address',session)).json(),{places:[],source:'unavailable'});
-    const fallback=await (await autocomplete('mibo','name',session)).json();
-    assert.equal(fallback.source,'directory');
-    assert.equal(fallback.places.length,3);
+    const legacy=()=>request('/api/places','',{query:'MIBO'});
+    assert.deepEqual(await (await autocomplete('mibo','name',session)).json(),{places:[],source:'unavailable'});
+    assert.deepEqual(await (await legacy()).json(),{places:[],source:'unavailable'});
     suggestions=[];
+    assert.deepEqual(await (await autocomplete('mibo','name',session)).json(),{places:[],source:'google'});
+    assert.deepEqual(await (await legacy()).json(),{places:[],source:'google'});
   });
   const settingsPath='/api/admin/settings';
   const login=body=>request('/api/admin/login','',body);
@@ -1054,4 +1071,22 @@ test('private uploads and approved illustrations finish with no client connected
   });
   assert.equal((await request('/fonts/dm-sans-OFL.txt')).status,200);
   assert.equal((await request('/api/verify','',{name:'Consent test',consent:true,locationConfirmed:true})).status,403);
+  await t.test('the page and all imported modules use a versioned release URL',async()=>{
+    const appScript=await (await request('/application.js')).text();
+    assert.ok(appScript.includes("import('./workspace.js')"));
+    assert.doesNotMatch(appScript,/from ['"]\//);
+    await stop();
+    const prefix='site/'+'a'.repeat(64);
+    objects.set('/__storage/'+prefix+'/application.js',Buffer.from(appScript));
+    await start('',prefix);
+    const page=await (await request('/create')).text();
+    for (const file of ['application.js','theme.js','style.css']) assert.ok(page.includes('"/'+prefix+'/'+file+'"'));
+    const script=await request('/'+prefix+'/application.js');
+    assert.equal(script.status,200);
+    assert.match(script.headers.get('cache-control'),/immutable/);
+    assert.equal(await script.text(),appScript);
+    assert.match((await request('/application.js')).headers.get('cache-control'),/no-store/);
+    assert.equal((await request('/'+prefix+'/data.json')).status,404);
+    assert.equal((await request('/site/invalid/application.js')).status,404);
+  });
 });

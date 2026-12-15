@@ -245,7 +245,7 @@ const dataUrl = blob=>new Promise((resolve,reject)=>{
 
 function locationStep() {
   flow.insertAdjacentHTML('beforeend',`
-    <h2>Find the restaurant</h2><p class="muted">Type a restaurant name or street address. Choose a suggestion or enter the details yourself.</p>
+    <h2>Find the restaurant</h2><p class="muted">Start typing a name or street address. Choose the right branch from the Google Maps suggestions.</p>
     <form id="location-form" class="fields">
       <fieldset id="restaurant-fields" class="restaurant-fields">
       ${placeField('name',state.name)}
@@ -296,9 +296,9 @@ function distanceMessage() {
 function updateLocation() {
   if (!$('#map-link')) return;
   const name=state.name.trim();
-  $('#map-link').innerHTML=name || state.address ? mapsLink(name,state.address || 'New Zealand',state.place?.id,
-    state.place ? '<span translate="no">Google Maps</span>' : 'Search Google Maps') : '';
-  $('#place-provider').innerHTML=state.place ? credits(state.place.source==='osm'?'osm':null,[state.place]) : '';
+  $('#map-link').innerHTML=state.address.trim() ? mapsLink(name,state.address,state.place?.id,
+    '<span translate="no">Google Maps</span>') : '';
+  $('#place-provider').innerHTML=state.place ? credits([state.place],false) : '';
   $('#gps').hidden=!hasLocation() || !navigator.geolocation || !!state.position;
   $('#location-status').textContent=hasLocation() ? distanceMessage() || state.gpsMessage || '' : '';
 }
@@ -427,7 +427,7 @@ async function setupGeneration(form,lookup) {
           if ($('#confirmed-address',review)) {
             const manual={address:'',config:state.config};
             reviewLookup=bindPlaceSearch(review,manual,api,()=>{
-              $('#confirmed-provider',review).innerHTML=manual.place ? credits(manual.place.source,[manual.place]) : '';
+              $('#confirmed-provider',review).innerHTML=manual.place ? credits([manual.place]) : '';
               sync();
             });
           }

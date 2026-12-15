@@ -35,6 +35,12 @@ cards.each do |card|
   end
 end
 abort "Missing Hotwire" unless get(base,"/explore?q=rice").include?('turbo-frame id="menu-results"') && get(base,"/application.js").include?("connectStreamSource")
+create=get(base,"/create")
+release=create[%r{src="(/site/[0-9a-f]{64}/)application\.js"},1]
+abort "Missing release asset paths" unless release && create.include?(release+"style.css")
+%w[application.js workspace.js ui.js place-search.js icons.js theme.js turbo.min.js stimulus.min.js admin.js style.css].each do |file|
+  abort "Mismatched asset: #{file}" unless get(base,release+file)==get(base,"/"+file)
+end
 abort "Admin module unavailable" unless get(base,"/admin.js").include?("export async function openAdmin")
 abort "Admin authentication disabled" unless Net::HTTP.get_response(URI.join(base,"/api/admin/settings")).code=="401"
 puts "Verified all existing SQLite tables, #{cards.size} published menus and #{db.get_first_value('SELECT count(*) FROM dish_objects')} image references"

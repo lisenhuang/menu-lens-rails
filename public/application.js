@@ -1,6 +1,6 @@
-import {Turbo} from '/turbo.min.js';
-import {Application, Controller} from '/stimulus.min.js';
-import {icons} from '/icons.js';
+import {Turbo} from './turbo.min.js';
+import {Application, Controller} from './stimulus.min.js';
+import {icons} from './icons.js';
 
 const app = Application.start();
 
@@ -120,7 +120,7 @@ app.register('menu',MenuController);
 class WorkspaceController extends Controller {
   static values={mode:String,id:String};
   async connect() {
-    const {mount}=await import('/workspace.js');
+    const {mount}=await import('./workspace.js');
     if(this.element.isConnected) mount(this.element,this.modeValue,this.idValue);
   }
 }

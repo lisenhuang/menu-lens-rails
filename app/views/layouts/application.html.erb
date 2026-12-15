@@ -13,11 +13,11 @@
   <title><%= @title ? "#{@title} · Menu Lens" : "Menu Lens · See what’s on the menu" %></title>
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="preload" href="/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
-  <script src="/theme.js"></script>
-  <link rel="stylesheet" href="/style.css?v=19">
+  <script src="<%= site_asset('theme.js') %>"></script>
+  <link rel="stylesheet" href="<%= site_asset('style.css') %>" data-turbo-track="reload">
   <meta name="turbo-cache-control" content="no-cache">
   <% if @workspace %><meta name="turbo-visit-control" content="reload"><% end %>
-  <script type="module" src="/application.js?v=1" data-turbo-track="reload"></script>
+  <script type="module" src="<%= site_asset('application.js') %>" data-turbo-track="reload"></script>
 </head>
 <body data-controller="shell" <%= 'data-turbo="false"'.html_safe if @workspace %>>
   <a href="#main" class="skip">Skip to content</a>

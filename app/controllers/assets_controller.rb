@@ -1,18 +1,28 @@
 class AssetsController < ApplicationController
   TYPES={"css"=>"text/css","js"=>"application/javascript","json"=>"application/json","webp"=>"image/webp","svg"=>"image/svg+xml","woff2"=>"font/woff2","txt"=>"text/plain"}
   def show
-    asset=params[:asset]
+    asset=request.path_parameters[:asset]
+    revision=request.path_parameters[:revision]
     valid=asset.match?(%r{\A(?:[a-z][a-z0-9.-]*|(?:fonts|images)/[a-zA-Z0-9.-]+)\z})
     kind=TYPES[File.extname(asset).delete_prefix(".")]
     raise ActiveRecord::RecordNotFound unless valid && kind
-    bytes=if ENV["R2_SITE_PREFIX"].present?
+    bytes=if revision
+      raise ActiveRecord::RecordNotFound if ENV["R2_SITE_PREFIX"].blank? || !%w[js css].include?(File.extname(asset).delete_prefix("."))
+      Objects.request("site/#{revision}/#{asset}")
+    elsif ENV["R2_SITE_PREFIX"].present?
       prefix = %w[app.js menu-view.js restaurant-branches.json].include?(asset) ? ENV.fetch("LEGACY_SITE_PREFIX", ENV.fetch("R2_SITE_PREFIX")) : ENV.fetch("R2_SITE_PREFIX")
       Objects.request("#{prefix}/#{asset}")
     else
       File.binread(asset_path(asset))
     end
     send_data bytes,type:kind,disposition:"inline"
-    response.headers["Cache-Control"]=asset.start_with?("images/","fonts/") ? "public, max-age=86400" : "no-cache"
+    response.headers["Cache-Control"]=if revision
+      "public, max-age=31536000, immutable"
+    elsif asset.start_with?("images/","fonts/")
+      "public, max-age=86400"
+    else
+      "private, no-store"
+    end
   rescue Errno::ENOENT
     head :not_found
   end
@@ -29,7 +39,14 @@ class AssetsController < ApplicationController
     response.headers["Cache-Control"]="public, max-age=86400"
   end
   def map
-    bytes=Places.map_bytes || raise(ActiveRecord::RecordNotFound)
+    # Keep the attribution download available for historical menus. Search never reads this file.
+    bytes=if ENV["R2_MAP_KEY"].present?
+      Objects.request(ENV.fetch("R2_MAP_KEY"))
+    elsif ENV["NZ_RESTAURANT_INDEX"].present?
+      File.binread(ENV.fetch("NZ_RESTAURANT_INDEX"))
+    else
+      raise ActiveRecord::RecordNotFound
+    end
     send_data bytes,type:"application/octet-stream",filename:"nz-restaurants.json"
   end
   private

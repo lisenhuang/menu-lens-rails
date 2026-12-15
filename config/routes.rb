@@ -38,5 +38,6 @@ Rails.application.routes.draw do
       constraints: {id:/[0-9a-f]{20}/, seq:/\d{1,18}/, part:/request|response/}, format:false
   end
   get "data/nz-restaurants.json" => "assets#map", format:false
+  get "site/:revision/*asset" => "assets#show", constraints: {revision:/[0-9a-f]{64}/}, format:false
   get "*asset" => "assets#show", format:false
 end

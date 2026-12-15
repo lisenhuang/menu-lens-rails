@@ -115,7 +115,7 @@ node --test
 | Runtime defaults | `OPENAI_IMAGE_MODEL=gpt-image-2.6-sunburst` at high quality, `OPENAI_VISION_MODEL=gpt-6.1-terra` with medium reasoning. |
 | Tune concurrency | In `/admin`, set **Images to generate at once** (1–8). The saved limit applies across all menus immediately and survives restarts. Active images finish if the limit is lowered. Before an admin saves a limit, the server uses `MENU_IMAGE_CONCURRENCY` (default 4). Set `MENU_READ_CONCURRENCY` (1–3, default 2) separately for menu reading. |
 | Record visitor cities | The admin history pairs the displayed IP with its approximate city from Cloudflare’s `CF-IPCity` request header. Enable **Add visitor location headers** in Cloudflare for the origin to receive it. |
-| Find restaurants | Set a server-side `GOOGLE_PLACES_API_KEY` restricted to Places API (New) and the server IP. Autocomplete suggests branches and addresses. A selection uses Place Details Essentials. Local directories and `NZ_RESTAURANT_INDEX` back up name searches. Optional distance checks stay on the device. |
+| Find restaurants | Set a server-side `GOOGLE_PLACES_API_KEY` restricted to Places API (New) and the server IP. Google Places is the only search provider. Autocomplete waits for a pause in typing. A selection uses Place Details Essentials. Optional distance checks stay on the device. |
 | Deploy to Oracle | Set `MENU_ORACLE_HOST` and optionally `MENU_ORACLE_IDENTITY`, then run `./deploy.sh`. Cloudflare Tunnel serves the site. SQLite stores records in `menu-lens-data`. Cloudflare R2 stores originals, dish images, site assets and the restaurant index. |
 
 ### OpenAI balance cutoff
@@ -134,6 +134,6 @@ Before each paid address check, transcription or illustration, the server subtra
 
 A request can start at exactly US$10. Once the estimate falls below US$10, the app blocks new paid requests, including retries. Requests already sent may finish. If OpenAI reports that the organisation or project has reached a billing limit, paid requests pause. Resolve the limit in OpenAI Billing and record a fresh balance to resume. The private admin page shows the recorded balance and the estimate. Refresh the snapshot after a top-up, credit expiry or spending elsewhere in the organisation. Uploaders can resume a credit-paused job with its saved photos, even if it paused on the last allowed attempt.
 
-The New Zealand restaurant index uses OpenStreetMap data under the ODbL. Rebuild it with `tools/extract-nz-restaurants.py` and Python’s `osmium` package. [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+Older menus may use the archived New Zealand restaurant index under the ODbL. [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 
 </details>

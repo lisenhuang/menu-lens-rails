@@ -19,9 +19,8 @@ export function placeField(field,value,confirming=false) {
   </div>`;
 }
 
-export function credits(source,places) {
-  let html=source==='google' ? '<span class="maps-attribution" translate="no">Google Maps</span>' :
-    source==='osm' ? '<a class="maps-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>' : '';
+export function credits(places,showGoogle=true) {
+  let html=showGoogle ? '<span class="maps-attribution" translate="no">Google Maps</span>' : '';
   const providers=new Map(places.flatMap(p=>p.attributions || []).map(a=>[a.provider,a.providerUri]));
   for (const [name,url] of providers) {
     if (!name) continue;
@@ -57,7 +56,7 @@ export function bindPlaceSearch(form,state,api,onChange) {
     const list=wrapper.querySelector('[role=listbox]');
     const status=wrapper.querySelector('[role=status]');
     const attribution=wrapper.querySelector('.place-credits');
-    let sessionToken;
+    let sessionToken, composing=false;
     const valid=search=>current===search && input.isConnected && !input.matches(':disabled');
 
     async function select(search,place) {
@@ -69,14 +68,14 @@ export function bindPlaceSearch(form,state,api,onChange) {
       resolving=true;
       status.textContent='Getting the full address…';
       try {
-        const details=place.ticket ? await api('/places/details',{ticket:place.ticket,sessionToken:search.token},15000) : place;
+        const details=await api('/places/details',{ticket:place.ticket,sessionToken:search.token},15000);
         if (!valid(search)) return;
         const address=details.address || '';
         if (field==='name') state.name=inputs.name.value=place.name;
         state.address=inputs.address.value=address;
         // An address can be shared by multiple businesses. Only identify a venue by a business selection.
         state.place={field,id:field==='name' ? details.id : undefined,lat:details.lat,lng:details.lng,
-          source:place.ticket?'google':search.source==='osm'?'osm':'directory',attributions:details.attributions};
+          attributions:details.attributions};
         dismiss();
         if (address) status.classList.add('sr-only');
         status.textContent=address?'Address filled in.':'Add the street address if you know it.';
@@ -97,19 +96,18 @@ export function bindPlaceSearch(form,state,api,onChange) {
         const {places,source}=await api('/places/autocomplete',{field,query:search.query,sessionToken:search.token},15000);
         if (!valid(search)) return;
         if (!places.length) {
-          status.textContent=source==='unavailable' ? 'Suggestions unavailable. Enter the address yourself.' :
+          status.textContent=source==='unavailable' ? 'Google Maps is unavailable. Enter the details yourself.' :
             'No matches. Try adding a suburb or enter the details yourself.';
           return;
         }
-        search.source=source;
         search.places=places;
         status.textContent=places.length===1?'1 suggestion':places.length+' suggestions';
         status.classList.add('sr-only');
         list.innerHTML=places.map((place,i)=>`<button type="button" role="option" tabindex="-1"
           aria-selected="false" id="${input.id}-option-${i}" class="place-result">${icon('pin')}
-          <span><strong>${escape([place.name,place.branch].filter(Boolean).join(' · '))}</strong>
+          <span><strong>${escape(place.name)}</strong>
           <small>${escape(place.address)}</small></span></button>`).join('');
-        attribution.innerHTML=credits(source,places);
+        attribution.innerHTML=credits(places);
         input.setAttribute('aria-expanded','true');
         [...list.children].forEach((option,i)=>{
           option.onpointerdown=event=>event.preventDefault();
@@ -125,7 +123,11 @@ export function bindPlaceSearch(form,state,api,onChange) {
       status.classList.remove('sr-only');
       status.textContent='';
       const query=input.value.trim();
-      if (state.config?.places===false || query.length<2) return;
+      if (query.length<2) return;
+      if (state.config?.places===false) {
+        status.textContent='Google Maps is unavailable. Enter the details yourself.';
+        return;
+      }
       sessionToken ||= crypto.randomUUID();
       const search=current={input,list,status,attribution,query,token:sessionToken,index:-1};
       timer=setTimeout(()=>suggest(search),delay);
@@ -136,15 +138,21 @@ export function bindPlaceSearch(form,state,api,onChange) {
       if (field==='address' || state.place?.field==='name') state.place=null;
       if (!input.value.trim()) sessionToken=null;
       changed();
-      if (event.isComposing) dismiss();
-      else schedule(350);
+      if (event.isComposing || composing) dismiss();
+      else schedule(400);
     };
-    input.oncompositionend=()=>schedule(350);
-    input.onblur=()=>{
-      if (current?.input===input && !resolving) dismiss();
+    // Wait until the input method commits the characters, including on mobile keyboards.
+    input.oncompositionstart=()=>{composing=true;dismiss();};
+    input.oncompositionend=()=>{composing=false;schedule(400);};
+    input.onfocus=()=>{
+      if (current && current.input!==input && !resolving) dismiss();
+    };
+    input.onblur=event=>{
+      // Hiding a phone keyboard can blur the field before a result receives its click.
+      if (current?.input===input && event.relatedTarget && !wrapper.contains(event.relatedTarget) && !resolving) dismiss();
     };
     input.onkeydown=event=>{
-      if (event.isComposing) return;
+      if (composing || event.isComposing || event.keyCode===229) return;
       const search=current?.input===input ? current : null;
       if (event.key==='Escape' && search) {
         event.preventDefault();

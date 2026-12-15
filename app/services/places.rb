@@ -1,35 +1,5 @@
 module Places
   extend self
-  def map_bytes
-    @map_bytes ||= if ENV["R2_MAP_KEY"].present?
-      Objects.request(ENV["R2_MAP_KEY"])
-    elsif ENV["NZ_RESTAURANT_INDEX"].present?
-      File.binread(ENV.fetch("NZ_RESTAURANT_INDEX"))
-    end
-  end
-  def text(value) = Store.search(value).gsub(/\bmt\b/, "mount")
-  def directory
-    @directory ||= JSON.parse(Rails.root.join("config/restaurant-branches.json").read).flat_map do |g|
-      g["branches"].map { |b| b.merge("name"=>g["name"],"aliases"=>g["aliases"],"fullAddress"=>true,"attributions"=>[{"provider"=>g["name"]+" locations","providerUri"=>g["source"]}]) }
-    end
-  end
-  def entries
-    @entries ||= begin
-      @ids=directory.pluck("id").to_set
-      other=map_bytes ? JSON.parse(map_bytes)["places"].reject { |p| @ids.include?(p["id"]) } : []
-      (directory+other).map { |p| [p.except("aliases"), text([p["name"],*p["aliases"],p["branch"],p["address"]].join(" ")),text(p["name"])] }
-    end
-  end
-  def lookup(query)
-    key=text(query)
-    terms=key.split
-    return {places:[],source:"directory"} if terms.empty?
-    local=entries.select { |_,search,_| terms.all? { |term| search.include?(term) } }
-      .sort_by { |p,_,n| [n==key ? 0 : n.start_with?(key) ? 1 : n.include?(key) ? 2 : 3,p["fullAddress"] ? 0 : 1,p["name"]] }
-      .first(20).map(&:first)
-    {places:local,source:local.any? { |p| !@ids.include?(p["id"]) } ? "osm" : "directory"}
-  end
-
   NZ_BIAS={rectangle:{low:{latitude:-47.4,longitude:166.3},high:{latitude:-34.3,longitude:178.6}}}.freeze
   SUGGEST_FIELDS="suggestions.placePrediction.placeId,suggestions.placePrediction.structuredFormat,suggestions.placePrediction.types"
   # Use the prediction for the business name. Requesting displayName in Details would trigger Pro pricing.
@@ -51,8 +21,9 @@ module Places
     nil
   end
 
-  def autocomplete(query,field,token)
-    data=google(":autocomplete",SUGGEST_FIELDS,{input:query,languageCode:"en",regionCode:"nz",sessionToken:token,locationBias:NZ_BIAS})
+  def search(query,field,token)
+    params={input:query,languageCode:"en",regionCode:"nz",sessionToken:token,locationBias:NZ_BIAS}.compact
+    data=google(":autocomplete",SUGGEST_FIELDS,params)
     predictions=Array(data&.dig("suggestions")).filter_map do |row|
       p=row["placePrediction"]
       next unless p && p["placeId"].to_s.match?(/\A[\w-]{5,255}\z/)
@@ -60,24 +31,16 @@ module Places
       name=p.dig("structuredFormat","mainText","text")
       next if name.blank?
       id=p["placeId"]
-      ticket=Rails.application.message_verifier(:places).generate(id,purpose:token,expires_in:5.minutes)
-      {"name"=>name,"address"=>p.dig("structuredFormat","secondaryText","text"),"ticket"=>ticket}
-    end
-    if predictions.empty?
-      return lookup(query) if field=="name"
-      return {places:[],source:data ? "google" : "unavailable"}
-    end
-
-    # Keep known branches available if Google returns only part of a chain.
-    if field=="name"
-      directory.each do |place|
-        next unless [place["name"],*place["aliases"]].any? { |n| text(n)==text(query) }
-        street=text(place["address"].split(",").first).sub(/\A(?:\w+ )?\d+ /,"")
-        same=predictions.find { |p| text(p["address"]).include?(street) }
-        same ? same["branch"]=place["branch"] : predictions.push(place.except("aliases"))
+      result={"name"=>name,"address"=>p.dig("structuredFormat","secondaryText","text")}
+      if token
+        result["ticket"]=Rails.application.message_verifier(:places).generate(id,purpose:token,expires_in:5.minutes)
+      else
+        next if result["address"].blank?
+        result["id"]=id
       end
+      result
     end
-    {places:predictions,source:"google"}
+    {places:predictions,source:data ? "google" : "unavailable"}
   end
 
   def details(ticket,token)

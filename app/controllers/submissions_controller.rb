@@ -11,7 +11,8 @@ class SubmissionsController < ApiController
     rate("places",24,600)
     q=Store.clean(body(2500)["query"],220,"Restaurant search")
     raise Problem.new(400,"Type a restaurant name to search.") if q.length<2
-    render json:Places.lookup(q)
+    # Older forms can only display the name and address in the Google prediction.
+    render json:Places.search(q,"name",nil)
   end
   def autocomplete
     rate("places-autocomplete",90,600)
@@ -20,7 +21,7 @@ class SubmissionsController < ApiController
     raise Problem.new(400,"Choose a name or address.") unless %w[name address].include?(field)
     q=Store.clean(request_data["query"],field=="name" ? 180 : 400,"Search")
     raise Problem.new(400,"Type at least two characters.") if Store.normalize(q).length<2
-    render json:Places.autocomplete(q,field,places_token(request_data))
+    render json:Places.search(q,field,places_token(request_data))
   end
   def place_details
     rate("places-details",24,600)
