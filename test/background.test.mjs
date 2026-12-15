@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes,randomInt,scryptSync} from 'node:crypto';
+import {randomBytes,randomInt,randomUUID,scryptSync} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {DatabaseSync} from 'node:sqlite';
 import {once} from 'node:events';
@@ -41,7 +41,8 @@ test('private uploads and approved illustrations finish with no client connected
   let nextLogWrite;
   let addressRequests=0;
   const sourceUrl='https://restaurant.example/locations';
-  let googleResults=[], placesRequest;
+  let suggestions=[], details, placesRequest;
+  const detailRequests=[];
   let feedReport,feedReads=0;
   const provider=createServer(async (req,res)=>{
     const chunks=[];
@@ -82,9 +83,17 @@ test('private uploads and approved illustrations finish with no client connected
       const isAdmin=token.startsWith('admin-');
       response={success:!isAdmin || !usedChallenges.has(token),hostname:'localhost',action:isAdmin?'admin_login':'menu_submit'};
       usedChallenges.add(token);
-    } else if (req.url==='/v1/places:searchText') {
+    } else if (req.url==='/v1/places:autocomplete') {
+      assert.equal(req.headers['x-goog-api-key'],'test');
+      assert.equal(req.method,'POST');
       placesRequest=JSON.parse(body);
-      response={places:googleResults};
+      if (!suggestions) {res.statusCode=429;return res.end('provider private error');}
+      response={suggestions};
+    } else if (req.url.startsWith('/v1/places/')) {
+      assert.equal(req.method,'GET');
+      assert.equal(req.headers['x-goog-api-key'],'test');
+      detailRequests.push({url:new URL(req.url,'http://localhost'),mask:req.headers['x-goog-fieldmask']});
+      response=details;
     } else if (req.url==='/v1/responses' && JSON.parse(body).tools) {
       const check=JSON.parse(body);
       assert.equal(check.tool_choice,'required');
@@ -213,17 +222,66 @@ test('private uploads and approved illustrations finish with no client connected
     const {places}=await search('mibo');
     assert.deepEqual(places.map(p=>p.branch).sort(),['Milford','Mount Eden','Wynyard Quarter']);
     assert.deepEqual((await search('MIBO Bakery Mt Eden')).places.map(p=>p.branch),['Mount Eden']);
-    const eden=places.find(p=>p.branch==='Mount Eden');
-    googleResults=[{id:'google-test-eden',displayName:{text:'MIBO'},formattedAddress:eden.address,
-      location:{latitude:eden.lat,longitude:eden.lng}}];
-    const mixed=await search('mibo');
-    assert.equal(placesRequest.regionCode,'NZ');
-    assert.equal(placesRequest.includedType,undefined);
-    assert.equal(placesRequest.pageSize,20);
+  });
+  const predict=(placeId,name,address,types)=>({placePrediction:{
+    placeId,types,structuredFormat:{mainText:{text:name},secondaryText:{text:address}}
+  }});
+  const autocomplete=(query,field,sessionToken)=>request('/api/places/autocomplete','',{query,field,sessionToken});
+  const choose=(ticket,sessionToken)=>request('/api/places/details','',{ticket,sessionToken});
+  await t.test('Google name suggestions keep distinct branches and only fetch Details Essentials on selection',async()=>{
+    const session=randomUUID();
+    suggestions=[
+      predict('google-eden','MIBO','Enfield Street, Mount Eden, Auckland',['cafe','establishment']),
+      predict('town-mibo','Mibo','Indonesia',['political']),
+      {queryPrediction:{text:{text:'MIBO'}}}
+    ];
+    const result=await autocomplete('mibo','name',session);
+    assert.equal(result.status,200);
+    assert.match(result.headers.get('cache-control'),/no-store/);
+    const mixed=await result.json();
+    assert.equal(placesRequest.regionCode,'nz');
+    assert.equal(placesRequest.input,'mibo');
+    assert.equal(placesRequest.sessionToken,session);
+    assert.ok(placesRequest.locationBias.rectangle);
     assert.equal(mixed.source,'google');
-    assert.equal(mixed.places[0].id,'google-test-eden');
     assert.deepEqual(mixed.places.map(p=>p.branch).sort(),['Milford','Mount Eden','Wynyard Quarter']);
-    googleResults=[];
+    const {ticket}=mixed.places[0];
+    assert.ok(ticket);
+    assert.equal((await choose(ticket,randomUUID())).status,400);
+    assert.equal((await choose('../invalid',session)).status,400);
+    assert.equal(detailRequests.length,0);
+    details={id:'google-eden',formattedAddress:'30 Enfield Street, Auckland, New Zealand',
+      location:{latitude:-36.87,longitude:174.76},attributions:[{provider:'Sample',providerUri:'https://example.org'}]};
+    const selected=await choose(ticket,session);
+    assert.equal(selected.status,200);
+    assert.deepEqual(await selected.json(),{id:details.id,address:details.formattedAddress,
+      lat:-36.87,lng:174.76,attributions:details.attributions});
+    assert.equal(detailRequests.length,1);
+    const {url,mask}=detailRequests[0];
+    assert.equal(url.pathname,'/v1/places/google-eden');
+    assert.equal(url.searchParams.get('sessionToken'),session);
+    assert.equal(url.searchParams.has('key'),false);
+    assert.equal(mask,'id,formattedAddress,location,attributions');
+  });
+  await t.test('address lookup accepts street predictions and falls back safely for failed Google calls',async()=>{
+    const session=randomUUID();
+    assert.equal((await autocomplete('street','address','not-a-token')).status,400);
+    assert.equal((await autocomplete('x','address',session)).status,400);
+    assert.equal((await autocomplete('street','invalid',session)).status,400);
+    suggestions=[predict('street-place','12 Jellicoe Street','Auckland CBD',['street_address'])];
+    const result=await (await autocomplete('12 Jell','address',session)).json();
+    assert.equal(result.places[0].name,'12 Jellicoe Street');
+    const {ticket}=result.places[0];
+    details={id:'street-place'};
+    assert.equal((await choose(ticket,session)).status,503);
+    details.formattedAddress='12 Jellicoe Street, Auckland CBD, Auckland 1010, New Zealand';
+    assert.equal((await (await choose(ticket,session)).json()).address,details.formattedAddress);
+    suggestions=null;
+    assert.deepEqual(await (await autocomplete('12 Jell','address',session)).json(),{places:[],source:'unavailable'});
+    const fallback=await (await autocomplete('mibo','name',session)).json();
+    assert.equal(fallback.source,'directory');
+    assert.equal(fallback.places.length,3);
+    suggestions=[];
   });
   const settingsPath='/api/admin/settings';
   const login=body=>request('/api/admin/login','',body);
@@ -336,6 +394,10 @@ test('private uploads and approved illustrations finish with no client connected
   await until(async()=> (await (await request(api)).json()).state==='complete');
   const result=await (await request('/api/menus/'+first.id)).json();
   assert.deepEqual(result.restaurant.pin,restaurantPin);
+  const menuHtml=await (await request('/menu/'+first.id)).text();
+  const mapLink=menuHtml.match(/href="(https:\/\/www\.google\.com\/maps\/search\/[^"]+)"/)[1];
+  const mapQuery=new URL(mapLink.replaceAll('&amp;','&')).searchParams.get('query');
+  assert.equal(mapQuery,result.restaurant.name+', '+result.restaurant.address);
   assert.equal(imageRequest.model,newSettings.model);
   assert.equal(imageRequest.quality,newSettings.quality);
   const fresh=await login({pin,token:'admin-history'});

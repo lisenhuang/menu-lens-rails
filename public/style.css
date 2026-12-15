@@ -163,11 +163,25 @@ textarea.control{resize:vertical;min-height:70px}
 .notice{background:var(--wash);padding:.75rem .9rem;border:1px solid var(--line);border-radius:10px;color:var(--ink);font-size:.9rem;display:flex;gap:.55rem;align-items:flex-start}
 .notice>[data-icon]{color:var(--green);margin-top:.15rem}
 .error{margin-top:.7rem;font-size:.91rem;color:var(--danger)}
-.search-results{display:grid;gap:.35rem}
-.place-result{display:flex;align-items:center;gap:.6rem;width:100%;text-align:left;padding:.55rem .7rem;border:1px solid var(--line);background:var(--bg);border-radius:8px}
-.place-result:hover{border-color:var(--green)}
-.place-result small{display:block;color:var(--muted)}
-.maps-attribution{font-size:.75rem;font-weight:700;color:var(--muted);text-align:right}
+.place-input{position:relative;display:grid;align-items:center;min-width:0}
+.place-input [data-icon]{position:absolute;left:.8rem;color:var(--green);pointer-events:none;z-index:1}
+.place-input .control{grid-area:1/1;min-width:0;padding-left:2.5rem}
+/* Show the entire address when idle. The native input remains the only focus and tap target. */
+.address-preview{pointer-events:none;overflow-wrap:anywhere}
+.address-preview:empty,.place-input:focus-within .address-preview{display:none}
+.place-input:not(:focus-within):has(.address-preview:not(:empty)) input{height:100%;opacity:0}
+.place-field .field-hint{font-weight:450}
+.place-field label span{margin-left:.35rem}
+.search-results{display:grid;min-width:0;overflow:hidden;margin-top:.25rem;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow)}
+.place-result{display:flex;align-items:center;gap:.7rem;min-width:0;width:100%;text-align:left;padding:.65rem .8rem;border:0;background:transparent;overflow-wrap:anywhere}
+.place-result+.place-result{border-top:1px solid var(--line)}
+.place-result [data-icon]{color:var(--green)}
+.place-result:hover,.place-result[aria-selected=true]{background:var(--wash);box-shadow:inset 3px 0 var(--green)}
+.place-result small{display:block;color:var(--muted);font-size:.84rem;font-weight:450}
+.place-credits{display:flex;flex-wrap:wrap;gap:.35rem .75rem;justify-content:flex-end}
+.maps-attribution{font:500 .8rem/1.5 var(--sans);color:var(--muted);white-space:nowrap}
+.location-links .place-credits{margin-left:auto}
+.place-field p:empty,.search-results:empty,.place-credits:empty,.location-links:has(#map-link:empty),#location-status:empty{display:none}
 .review-grid{display:grid;grid-template-columns:minmax(0,1fr) 145px;gap:.85rem;align-items:start}
 .review-grid ol{list-style:none;margin:0;padding:0;display:grid;gap:.6rem}
 .review-editor{padding:.75rem;border:1px solid var(--line);border-radius:10px;display:grid;gap:.5rem}
@@ -219,9 +233,6 @@ dialog .btn{max-width:100%;white-space:normal}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 .confirm-place{margin:.6rem 0 0}
 #availability:not(:empty){margin-top:.8rem}
-#pin-details[open]>.field{margin-top:.4rem}
-#pin-details summary{cursor:pointer}
-#location-status:empty,#place-results:empty{display:none}
 #modal .notice{margin-bottom:0}
 #transcript{margin-top:.22rem}
 #challenge>div{max-width:100%}

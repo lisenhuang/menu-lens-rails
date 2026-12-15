@@ -13,4 +13,26 @@ class SubmissionsController < ApiController
     raise Problem.new(400,"Type a restaurant name to search.") if q.length<2
     render json:Places.lookup(q)
   end
+  def autocomplete
+    rate("places-autocomplete",90,600)
+    request_data=body(2500)
+    field=request_data["field"]
+    raise Problem.new(400,"Choose a name or address.") unless %w[name address].include?(field)
+    q=Store.clean(request_data["query"],field=="name" ? 180 : 400,"Search")
+    raise Problem.new(400,"Type at least two characters.") if Store.normalize(q).length<2
+    render json:Places.autocomplete(q,field,places_token(request_data))
+  end
+  def place_details
+    rate("places-details",24,600)
+    request_data=body(2500)
+    ticket=Store.clean(request_data["ticket"],1500,"Suggestion")
+    render json:Places.details(ticket,places_token(request_data))
+  end
+
+  private
+  def places_token(data)
+    token=data["sessionToken"]
+    raise Problem.new(400,"Start a new search.") unless token.is_a?(String) && token.match?(/\A[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\z/i)
+    token
+  end
 end

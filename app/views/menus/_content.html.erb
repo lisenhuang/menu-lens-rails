@@ -1,7 +1,7 @@
 <div class="page visual-menu" id="visual-menu" data-state="<%= menu[:state] %>">
   <a class="breadcrumb" href="/explore"><span data-icon="back"></span> Explore menus</a>
   <section class="menu-cover"><div class="menu-cover-copy"><p class="eyebrow page-kicker">COMMUNITY VISUAL MENU</p>
-    <h1 class="page-title"><%= menu[:restaurant]["name"] %></h1><p class="page-intro"><%= menu[:restaurant]["address"] %></p>
+    <h1 class="page-title"><%= menu[:restaurant]["name"] %></h1><p class="page-intro"><%= restaurant_address(menu[:restaurant]) %></p>
     <p class="hero-note"><span data-icon="calendar"></span> Photographed <%= menu_date(menu[:date]) %></p>
     <div class="inline-actions"><button type="button" class="btn primary" data-action="menu#share"><span data-icon="link"></span> Copy link</button>
       <a class="text-link" href="<%= maps_url(menu[:restaurant]) %>" target="_blank" rel="noopener noreferrer">Google Maps <span data-icon="external"></span></a></div></div>

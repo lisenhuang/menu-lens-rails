@@ -1,4 +1,5 @@
-import {escape, icon, mapsLink, notice, pagesBack, pinText} from './ui.js';
+import {escape, icon, mapsLink, notice, pagesBack} from './ui.js';
+import {bindPlaceSearch, credits, placeField} from './place-search.js';
 const $ = (selector,root=document)=>root.querySelector(selector);
 
 export function mount(main,mode,id) {
@@ -10,9 +11,9 @@ function localDate() {
 }
 const primary = (label,glyph,options='')=>`<button type="button" class="btn primary" ${options}>${glyph ? icon(glyph) : ''}${label}</button>`;
 
-async function api(path,body) {
+async function api(path,body,timeout=115000) {
   const options = body === undefined ? {signal:AbortSignal.timeout(20000)} : {
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(115000),
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout),
   };
   const response = await fetch('/api'+path,options);
   const json = await response.json().catch(()=>null);
@@ -95,7 +96,7 @@ function page(title,kicker,intro,body,back='') {
 
 const state = {
   step:1, files:[], preparing:null, name:'',address:'',date:localDate(),place:null, position:null,
-  manualPin:'',config:null,
+  config:null,
 };
 let flow,configRequest;
 function buildFlow() {
@@ -244,25 +245,19 @@ const dataUrl = blob=>new Promise((resolve,reject)=>{
 
 function locationStep() {
   flow.insertAdjacentHTML('beforeend',`
-    <h2>Find the restaurant</h2><p class="muted">Search by name, then choose a branch to fill in its location.</p>
+    <h2>Find the restaurant</h2><p class="muted">Type a restaurant name or street address. Choose a suggestion or enter the details yourself.</p>
     <form id="location-form" class="fields">
       <fieldset id="restaurant-fields" class="restaurant-fields">
-      <label class="field">Restaurant name<input class="control" id="restaurant-name" required maxlength="180" enterkeyhint="search" value="${escape(state.name)}" placeholder="e.g. Ortega Fish Shack"></label>
-      <div class="inline-actions">
-        <button type="button" class="btn quiet small" id="place-search">${icon('search')} Search restaurants</button>
-        <button type="button" class="btn quiet small" id="gps">${icon('locate')} Use my location</button>
+      ${placeField('name',state.name)}
+      ${placeField('address',state.address)}
+      <div class="inline-actions location-links">
         <span id="map-link"></span>
+        <button type="button" class="btn quiet small" id="gps" hidden>${icon('locate')} Check distance</button>
+        <div id="place-provider" class="place-credits"></div>
       </div>
-      <div id="place-results" class="search-results" aria-live="polite"></div>
-      <p id="location-status" class="field-hint" aria-live="polite"></p>
-      <label class="field">Restaurant address <span class="field-hint">Optional. A street or suburb helps identify the branch.</span><input class="control" id="restaurant-address" maxlength="400" value="${escape(state.address)}" placeholder="Street address, city"></label>
-      <details id="pin-details"><summary class="field-hint">Restaurant map pin</summary>
-        <label class="field">Map coordinates <span class="field-hint">Copy latitude and longitude from the restaurant pin.</span>
-          <input class="control" id="pin-coordinates" value="${escape(state.manualPin || '')}" placeholder="-41.294, 174.784" autocomplete="off">
-        </label>
-      </details>
+      <p id="location-status" class="field-hint" role="status"></p>
       <label class="field">Date photographed<input class="control" type="date" id="menu-date" min="1900-01-01" max="${localDate()}" required value="${escape(state.date)}"></label>
-      <div id="distance"></div></fieldset>
+      </fieldset>
       <p class="field-hint">We check the restaurant name and address against public sources before uploading your photos.</p>
       <p>By choosing <strong>Generate &amp; publish</strong>, you agree to make the restaurant details, dish prices and your original menu photos public. Your menu is public as soon as the first dish photo is ready. The original pages appear when all illustrations are ready. Only upload photos you have permission to share.</p>
       <p>We also keep private AI logs, including uploaded photos and AI responses, to investigate problems. Older logs are removed when the archive reaches 100 MB. <a class="text-link" href="/privacy" target="_blank" rel="noopener">Privacy details</a></p>
@@ -272,75 +267,23 @@ function locationStep() {
       <div class="form-actions"><button type="button" class="btn text back" id="back">${icon('back')} Photos</button>
         <button type="submit" id="generate" class="btn primary" disabled>${icon('sparkles')} Generate &amp; publish</button></div>
     </form>`);
-  let searchVersion=0;
-  const results=$('#place-results');
-  function clearResults() {
-    searchVersion++;
-    results.replaceChildren();
-    $('#place-search').disabled=false;
-  }
-  function captureEdit(key,field) {
-    $(field).addEventListener('input',event=>{
-      clearResults();
-      if (key==='manualPin' && state.manualPin && state.address===state.manualPin) {
-        state.address=$('#restaurant-address').value=event.target.value;
-      }
-      if (key==='name' && state.place) state.address=$('#restaurant-address').value='';
-      const addingStreetAddress=key==='address' && state.place?.fullAddress===false;
-      if (!addingStreetAddress) {
-        if (state.place && key!=='manualPin') state.manualPin=$('#pin-coordinates').value='';
-        state.place=null;
-      }
-      state[key]=event.target.value;
-      updateLocation();
-    });
-  }
-  captureEdit('name','#restaurant-name');
-  captureEdit('address','#restaurant-address');
-  captureEdit('manualPin','#pin-coordinates');
+  const form=$('#location-form');
+  const lookup=bindPlaceSearch(form,state,api,()=>{
+    errorAt($('#step-error',form),'');
+    updateLocation();
+  });
   $('#menu-date').addEventListener('input',event=>{state.date=event.target.value;});
-  const searchButton=$('#place-search');
-  async function findPlaces() {
-    if (searchButton.disabled) return;
-    const query=state.name.trim();
-    if (query.length<2) {
-      results.textContent='Enter at least two characters to search.';
-      return;
-    }
-    const version=++searchVersion;
-    searchButton.disabled=true;
-    results.textContent='Searching restaurants…';
-    try {
-      const result=await api('/places',{query});
-      if (results.isConnected && version===searchVersion) renderPlaces(results,result);
-    } catch {
-      if (results.isConnected && version===searchVersion) results.textContent='Restaurant search is unavailable. Try again or enter the address below.';
-    } finally {
-      if (version===searchVersion) searchButton.disabled=false;
-    }
-  }
-  searchButton.onclick=findPlaces;
-  $('#restaurant-name').onkeydown=event=>{
-    if (event.key==='Enter' && !event.isComposing && !searchButton.hidden) {
-      event.preventDefault();
-      void findPlaces();
-    }
-  };
   $('#gps').onclick=requestLocation;
-  setupGeneration($('#location-form'));
+  setupGeneration(form,lookup);
   updateLocation();
 }
-function restaurantPin() {
-  const source=state.place;
-  if (Number.isFinite(source?.lat) && Number.isFinite(source?.lng)) return {lat:source.lat,lng:source.lng};
-  const match=state.manualPin?.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
-  if (!match || Math.abs(+match[1])>90 || Math.abs(+match[2])>180) return null;
-  return {lat:+match[1],lng:+match[2]};
+function hasLocation() {
+  return Number.isFinite(state.place?.lat) && Number.isFinite(state.place?.lng);
 }
 function distanceMessage() {
-  const pin=restaurantPin();
+  const pin=state.place;
   const gps=state.position;
-  if (!gps || !pin) return '';
+  if (!gps || !hasLocation()) return '';
   const radians=degrees=>degrees*Math.PI/180;
   const deltaLat=radians(pin.lat-gps.lat);
   const deltaLng=radians(pin.lng-gps.lng);
@@ -353,14 +296,11 @@ function distanceMessage() {
 function updateLocation() {
   if (!$('#map-link')) return;
   const name=state.name.trim();
-  $('#map-link').innerHTML=name ? mapsLink(name,state.address || 'New Zealand',state.place?.id,restaurantPin(),
-    state.place ? 'View branch on Google Maps' : 'Search Google Maps') : '';
-  $('#place-search').hidden=state.config?.places===false;
-  $('#location-status').textContent=state.gpsMessage || (state.config?.places===false ?
-    'Use the Google Maps link to look up the address, then enter it here.' :
-    'Location helps check the distance to the branch. Your GPS stays on this device.');
-  const message=distanceMessage();
-  $('#distance').textContent=message;
+  $('#map-link').innerHTML=name || state.address ? mapsLink(name,state.address || 'New Zealand',state.place?.id,
+    state.place ? '<span translate="no">Google Maps</span>' : 'Search Google Maps') : '';
+  $('#place-provider').innerHTML=state.place ? credits(state.place.source==='osm'?'osm':null,[state.place]) : '';
+  $('#gps').hidden=!hasLocation() || !navigator.geolocation || !!state.position;
+  $('#location-status').textContent=hasLocation() ? distanceMessage() || state.gpsMessage || '' : '';
 }
 function requestLocation() {
   if (!navigator.geolocation) {
@@ -377,39 +317,13 @@ function requestLocation() {
   };
   navigator.geolocation.getCurrentPosition(({coords})=>{
     state.position={lat:coords.latitude,lng:coords.longitude,accuracy:coords.accuracy};
-    state.gpsMessage='Location is available for this submission.';
+    state.gpsMessage='';
     finish();
   },()=>{
     state.gpsMessage='Location was unavailable. You can enter the address directly.';
     finish();
   },{enableHighAccuracy:false,timeout:10000,maximumAge:120000});
 }
-function renderPlaces(list,{places,source}) {
-  if (!places.length) {
-    list.textContent='No matches in this directory. Try a suburb or city, or use Search Google Maps above.';
-    return;
-  }
-  list.innerHTML=`<strong>${places.length===1?'1 match':places.length+' matches'} · Choose your branch</strong>`
-    + places.map((place,i)=>`<button type="button" class="place-result" data-place="${i}">${icon('pin')}<span><strong>${escape([place.name,place.branch].filter(Boolean).join(' · '))}</strong><small>${escape(place.address || 'Map pin · '+pinText(place))}</small></span></button>`).join('')
-    + (source==='osm' ? '<a class="maps-attribution" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>' :
-      source==='google' ? '<span class="maps-attribution" translate="no">Google Maps</span>' : '');
-  const attributions=new Map(places.flatMap(place=>place.attributions||[]).map(item=>[item.provider,item.providerUri]));
-  for (const [name,url] of attributions) {
-    if (name && /^https?:\/\//.test(url)) list.insertAdjacentHTML('beforeend',`<a class="maps-attribution" href="${escape(url)}" target="_blank" rel="noopener noreferrer">${escape(name)}</a>`);
-  }
-  list.querySelectorAll('button').forEach(button=>button.onclick=()=>{
-    const place=places[Number(button.dataset.place)];
-    state.place=place;
-    state.manualPin=$('#pin-coordinates').value=pinText(place);
-    state.name=$('#restaurant-name').value=place.name;
-    state.address=$('#restaurant-address').value=place.address || state.manualPin;
-    list.textContent=place.fullAddress===false ? 'Restaurant pin selected. You can add a street address if you know it.' : 'Branch location filled in.';
-    errorAt($('#step-error'),'');
-    updateLocation();
-    $('#menu-date').focus({preventScroll:true});
-  });
-}
-
 let turnstileScript;
 function loadTurnstile() {
   if (window.turnstile) return Promise.resolve();
@@ -440,24 +354,24 @@ function showAddressReview(review,check,restaurant) {
     <div class="address-option"><label><input type="radio" name="address-choice" value="entered">
       <span><strong>${restaurant.address?'Use the address I entered':'Confirm an address myself'}</strong>
       ${restaurant.address?'<span>'+escape(restaurant.address)+'</span>':''}</span></label>
-      ${restaurant.address?'':'<label class="field manual-address" hidden>Restaurant street address<input id="confirmed-address" class="control" maxlength="400" placeholder="Street address, city"></label>'}</div>
+      ${restaurant.address?'':'<div class="manual-address" hidden>'+placeField('address','',true)+'<div class="place-credits" id="confirmed-provider"></div></div>'}</div>
     <button type="button" id="edit-restaurant" class="text-link">Edit restaurant details</button></fieldset>`;
   review.hidden=false;
   review.querySelector('legend').focus();
 }
-async function setupGeneration(form) {
+async function setupGeneration(form,lookup) {
   const target=$('#challenge',form);
   const error=$('#step-error',form);
   const button=$('#generate',form);
   const back=$('#back',form);
   const fields=$('#restaurant-fields',form);
   const review=$('#address-review',form);
-  let token='',widget,busy=false,verified=null,confirmed=false;
+  let token='',widget,busy=false,verified=null,confirmed=false,reviewLookup;
   const selected=()=>review.querySelector('input[name="address-choice"]:checked')?.value;
   function sync() {
     const manual=$('#confirmed-address',form);
     const choice=selected();
-    if (manual) manual.closest('label').hidden=choice!=='entered';
+    if (manual) manual.closest('.manual-address').hidden=choice!=='entered';
     const canSubmit=verified ? confirmed || (choice!==undefined && (choice!=='entered' || !manual || manual.value.trim())) : token;
     button.disabled=busy || !canSubmit;
     back.disabled=busy;
@@ -465,6 +379,8 @@ async function setupGeneration(form) {
     if (panel) panel.disabled=busy;
   }
   function editRestaurant() {
+    reviewLookup?.dismiss();
+    reviewLookup=null;
     verified=null;
     confirmed=false;
     fields.disabled=false;
@@ -487,10 +403,12 @@ async function setupGeneration(form) {
   form.onsubmit=async event=>{
     event.preventDefault();
     if (busy || button.disabled) return;
-    if (!verified && state.manualPin.trim() && !restaurantPin()) {
-      errorAt(error,'Use a latitude and longitude separated by a comma, such as -41.294, 174.784.');
+    if (lookup.resolving || reviewLookup?.resolving) {
+      errorAt(error,'Wait for the address to load before continuing.');
       return;
     }
+    lookup.dismiss();
+    reviewLookup?.dismiss();
     errorAt(error,'');
     busy=true;
     fields.disabled=true;
@@ -500,12 +418,19 @@ async function setupGeneration(form) {
         button.textContent='Checking address…';
         showPhotoProgress('transfer-progress','Checking the restaurant address against public sources…');
         verified=await api('/verify',{name:state.name,address:state.address,date:state.date,
-          placeId:state.place?.id,pin:restaurantPin(),consent:true,shareOriginals:true,autoPublish:true,token});
+          placeId:state.place?.id,consent:true,shareOriginals:true,autoPublish:true,token});
         target.hidden=true;
         confirmed=verified.addressCheck.status==='match';
         if (!confirmed) {
           showPhotoProgress('transfer-progress','');
           showAddressReview(review,verified.addressCheck,state);
+          if ($('#confirmed-address',review)) {
+            const manual={address:'',config:state.config};
+            reviewLookup=bindPlaceSearch(review,manual,api,()=>{
+              $('#confirmed-provider',review).innerHTML=manual.place ? credits(manual.place.source,[manual.place]) : '';
+              sync();
+            });
+          }
           $('#edit-restaurant',form).onclick=editRestaurant;
           button.textContent='Confirm & publish';
           return;

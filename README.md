@@ -115,7 +115,7 @@ node --test
 | Runtime defaults | `OPENAI_IMAGE_MODEL=gpt-image-2.6-sunburst` at high quality, `OPENAI_VISION_MODEL=gpt-6.1-terra` with medium reasoning. |
 | Tune concurrency | In `/admin`, set **Images to generate at once** (1–8). The saved limit applies across all menus immediately and survives restarts. Active images finish if the limit is lowered. Before an admin saves a limit, the server uses `MENU_IMAGE_CONCURRENCY` (default 4). Set `MENU_READ_CONCURRENCY` (1–3, default 2) separately for menu reading. |
 | Record visitor cities | The admin history pairs the displayed IP with its approximate city from Cloudflare’s `CF-IPCity` request header. Enable **Add visitor location headers** in Cloudflare for the origin to receive it. |
-| Find restaurants | Set a server-side `GOOGLE_PLACES_API_KEY` for Google Places Text Search (New). Search also supports an OpenStreetMap index (`NZ_RESTAURANT_INDEX`) and restaurant-published branch directories. GPS comparisons stay on the device. |
+| Find restaurants | Set a server-side `GOOGLE_PLACES_API_KEY` restricted to Places API (New) and the server IP. Autocomplete suggests branches and addresses. A selection uses Place Details Essentials. Local directories and `NZ_RESTAURANT_INDEX` back up name searches. Optional distance checks stay on the device. |
 | Deploy to Oracle | Set `MENU_ORACLE_HOST` and optionally `MENU_ORACLE_IDENTITY`, then run `./deploy.sh`. Cloudflare Tunnel serves the site. SQLite stores records in `menu-lens-data`. Cloudflare R2 stores originals, dish images, site assets and the restaurant index. |
 
 ### OpenAI balance cutoff

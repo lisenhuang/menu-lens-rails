@@ -4,17 +4,14 @@ const escape = value=>String(value ?? '').replace(/[&<>"']/g, character=>({'&':'
 function dateLabel(date) {
   return new Intl.DateTimeFormat('en-NZ',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(date+'T00:00:00Z'));
 }
-function pinText(pin) {
-  return Number.isFinite(pin?.lat) && Number.isFinite(pin?.lng) ? pin.lat+', '+pin.lng : '';
-}
-function mapsUrl(name,address='',id='',pin) {
-  const params = new URLSearchParams({api:'1',query:pinText(pin) || [name,address].filter(Boolean).join(', ')});
+function mapsUrl(name,address='',id='') {
+  const params = new URLSearchParams({api:'1',query:[name,address].filter(Boolean).join(', ')});
   if (id && !/^(osm|venue)-/.test(id)) params.set('query_place_id',id);
   return 'https://www.google.com/maps/search/?'+params;
 }
-function mapsLink(name,address,id,pin,label='Google Maps') {
-  return `<a class="text-link" href="${escape(mapsUrl(name,address,id,pin))}" target="_blank" rel="noopener noreferrer">${label} ${icon('external')}</a>`;
+function mapsLink(name,address,id,label='Google Maps') {
+  return `<a class="text-link" href="${escape(mapsUrl(name,address,id))}" target="_blank" rel="noopener noreferrer">${label} ${icon('external')}</a>`;
 }
 const notice = (text,name='info')=>`<p class="notice">${icon(name)}<span>${escape(text)}</span></p>`;
 const pagesBack = (href,label)=>`<a class="breadcrumb" href="${href}">${icon('back')} ${label}</a>`;
-export {escape, icon, dateLabel, pinText, mapsLink, notice, pagesBack};
+export {escape, icon, dateLabel, mapsLink, notice, pagesBack};

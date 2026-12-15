@@ -21,6 +21,8 @@ Rails.application.routes.draw do
   get "api/menus" => "menus#collection"
   get "api/config" => "pages#configuration"
   post "api/places" => "submissions#places"
+  post "api/places/autocomplete" => "submissions#autocomplete"
+  post "api/places/details" => "submissions#place_details"
   post "api/verify" => "submissions#verify"
   post "api/read" => "jobs#legacy_read"
   post "api/publish" => "jobs#publish"
